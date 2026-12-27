@@ -19,7 +19,9 @@ Features, fixes, tests, CI, accessibility work, design records and substantial d
 
 ## How to apply
 
-Open a [public GitHub issue](https://github.com/mhnuk2007/finsim/issues/new) titled **Volunteer maintainer application — area — @username**. Use the outline below. Share public work links only. Keep personal contact details and private reports out of the issue.
+Open a [volunteer maintainer application issue](https://github.com/mhnuk2007/finsim/issues/new?template=maintainer-application.yml) titled **Volunteer maintainer application — area — @username**. Share public work links only. Keep personal contact details and private reports out of the issue.
+
+The form asks for:
 
 ```markdown
 - GitHub username and preferred area
