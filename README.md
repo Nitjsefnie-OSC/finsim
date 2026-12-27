@@ -169,6 +169,12 @@ FinSim is built as a synthetic experimental laboratory for researchers, professo
 
 Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), browse our [Good First Issues](https://github.com/mhnuk2007/finsim/labels/good-first-issue), or check the [contributor issues guide](docs/good-first-issues.md). Project decisions are described in [GOVERNANCE.md](GOVERNANCE.md).
 
+### Volunteer maintainers wanted
+
+Help review changes, mentor contributors and guide FinSim’s development. We have [five volunteer openings](MAINTAINERS.md#volunteer-openings) across backend, frontend, API integration, testing and documentation.
+
+These remote, unpaid roles take about **3–5 hours per week**. Applicants need **5 meaningful merged FinSim PRs, 3 substantive technical reviews and 30 days of active FinSim participation**. External contributions are optional. [See all requirements and apply](docs/maintainer-program.md#how-to-apply).
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
