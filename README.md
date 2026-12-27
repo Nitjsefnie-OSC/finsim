@@ -178,3 +178,7 @@ These remote, unpaid roles take about **3–5 hours per week**. Applicants need 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+---
+
+**Mohan Lal** · [Portfolio](https://mhnuk2007.tech/) · [LinkedIn](https://www.linkedin.com/in/mhnuk2007/) · [GitHub Profile](https://github.com/mhnuk2007)
