@@ -420,7 +420,10 @@ class MerchantInboxService {
         checkpoint.verifyExpected(expected);
         validator.validatePage(consumer, expected, page);
         for (var delivery : page.items()) {
-            receipts.insertPendingOrVerifyExisting(consumer, delivery);
+            // Lock the scoped order (consistent order after checkpoint lock) or bump an atomic order version
+            // so adverse receipt insertion serializes with fulfilment decisions on the same order.
+            var order = orders.lockIfAdverse(consumer, delivery);
+            receipts.insertPendingOrVerifyExisting(consumer, delivery, order);
         }
         checkpoint.advance(page.nextCursor());
     }
@@ -434,7 +437,21 @@ class MerchantOrderWorker {
         orderCompletion.apply(ticket, observation);
     }
 }
+
+@Service
+class OrderCompletionService {
+    @Transactional
+    public void apply(ReceiptTicket ticket, PaymentObservation observation) {
+        // Lock the same order row (or verify the same atomic order version) used during receipt ingestion.
+        var order = orders.lockById(ticket.orderId());
+        guards.requireNoPendingAdverseReceipts(order);
+        guards.verifyEligibility(ticket, order, observation);
+        decisions.commitWithJobAndDisposition(ticket, order, observation);
+    }
+}
 ```
+
+Serializing adverse-receipt ingestion and fulfilment decisions on the same order lock (or an equivalent atomic version check) ensures a locally committed `PENDING` refund or dispute receipt blocks fulfilment even while its processing worker is paused and the order projection still shows `PAID`.
 
 ## Failure handling, security and operations
 
@@ -450,7 +467,7 @@ Measure append failures, publication volume, stream contention, query latency, c
 
 1. **Scenario B.** Start buyer/merchant at USD 100/20. Collect 50, lose the response and suppress notification. Inspect PAID v4 and schedule once. Deliver the same event twice with distinct delivery IDs, then v3. Expect 50/70, one applied debit, credit, collection, logical PAID event, decision and job. No regression.
 2. **Crash at 1042.** Commit one pending receipt and checkpoint 1042. Restart with an empty next page. Discover the receipt without rewinding. Process once and redeliver. Receipt, decision and job counts each stay at one.
-3. **Competing refund.** Pause after PAID v4, commit a full refund or dispute and delay its notification. Resume before delivery. Exercise all dispatch states in decision 13 and repeat with the change known before the decision.
+3. **Competing refund.** Pause worker A after observing `PAID v4`. First test a locally committed `PENDING` adverse receipt: commit the linked refund or dispute receipt and advance the checkpoint while keeping its processing worker paused, resume A, and verify zero fulfilment decisions and zero shipping jobs even though the order projection still says `PAID`. Then race receipt insertion against the decision transaction and force both commit orders: receipt wins blocks the decision; decision wins applies Option A's queued, uncertain or dispatched handling.
 4. **Failed event insertion.** Engine capture commits. Event insertion aborts local completion. Reinspect the original capture under fresh ownership and commit one collection and event. No replacement payment.
 5. **Scenario F.** Start at USD 100/20 and hold 50. Debit succeeds, credit is rejected and source reversal applies with its reply lost. At 100/20 retain UNKNOWN, REVERSE_DEBIT and the 50 reservation. Restart and retry both confirmation keys without replacement. Restore lookup and resolve twice. Prove one debit, zero credits, one reversal and zero net movement per account. Inspect and safely release the remainder before a new attempt. No successful capture, PAID event, collection, decision or job.
 6. **Expired checkpoint 450.** At H=500 start an inventory scan, commit 501–505 and crash mid-scan. Resume durable progress, complete coverage and consume all five events after H. Overlap causes no duplicate business effect.
@@ -530,9 +547,9 @@ Use real PostgreSQL with Testcontainers, independent store transactions, HTTP cl
 | EV-043 | Inspection recovers missed notification |
 | EV-044 | Decision and job commit together |
 | EV-045 | Lost reply preserves shipping identity |
-| EV-046 | Known refund blocks shipment |
-| EV-047 | Delayed refund follows Option A |
-| EV-048 | Delayed dispute follows Option A |
+| EV-046 | Known refund or locally committed `PENDING` adverse receipt (refund/dispute) blocks shipment: pause worker A after `PAID v4`, commit the linked receipt and advance the checkpoint with its processor paused, resume A, and verify zero fulfilment decisions and zero shipping jobs even while the order projection still says `PAID` |
+| EV-047 | Delayed refund follows Option A (force both commit orders between receipt insertion and decision: receipt wins blocks; decision wins applies queued, uncertain or dispatched handling) |
+| EV-048 | Delayed dispute follows Option A (force both commit orders between receipt insertion and decision: receipt wins blocks; decision wins applies queued, uncertain or dispatched handling) |
 | EV-049 | Unexpected partial collection enters review |
 | EV-050 | Reversed checkout never fulfils |
 | EV-051 | Expiry triggers inventory recovery |
