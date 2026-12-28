@@ -368,7 +368,6 @@ These are proposed acceptance checks. Run ModularityTests and ArchitectureRulesT
 | CM-030 | Drain between outer and inner permits releases the outer permit without spinning. |
 | CM-031 | Old generation completion and prior-boot work stay isolated. |
 | CM-032 | RESTORE_PENDING and FAILED_RESTORE prevent dispatch. |
-| CM-033 | Combined interruption (CM-018/022/024/030): worker A commits dispatch prep, lifecycle drain interrupts nested permit and A releases outer permit then loses its lease; once admission resumes on the original run/generation, worker B acquires recovery ownership while a cancellation arrives; verify nested permit failure cannot prove absence of effects, lease expiry does not reopen cancellation, B observes original binding first, and resuming stale worker A cannot commit TX-C, publish an event or start a second operation. |
 | CM-033 | Virtual pause and advance leave operational leases independent. |
 | CM-034 | Prior-run delivery cannot mutate the new store fixture. |
 | CM-035 | A — Lost credit reply resolves to one debit, credit, capture journal and fulfilment. |
@@ -377,6 +376,7 @@ These are proposed acceptance checks. Run ModularityTests and ArchitectureRulesT
 | CM-038 | D — Contest 20 of 50, reject refund 35, return 30 and award 20 once. Separately reject the case and verify release. |
 | CM-039 | E — Classify matching, duplicate, wrong amount, ambiguous, missing and unmatched rows. Reimport without movement or duplicate cases. |
 | CM-040 | F — Run FC-024 through restart, both confirmation retries, repeated resolution and independent hold release. |
+| CM-041 | Combined interruption (CM-018/022/024/030): worker A commits dispatch prep, lifecycle drain interrupts nested permit and A releases outer permit then loses its lease; once admission resumes on the original run/generation, worker B acquires recovery ownership while a cancellation arrives; verify nested permit failure cannot prove absence of effects, lease expiry does not reopen cancellation, B observes original binding first, and resuming stale worker A cannot commit TX-C, publish an event or start a second operation. |
 
 ### Review and traceability
 
