@@ -4,7 +4,7 @@
 
 Version 1.0 · Design for review · 28 December 2026
 
-[Main 3204253](https://github.com/mhnuk2007/finsim/tree/32042535619e65a19d8ebbabe943c96d543481c8) · [SRS v1.0](https://github.com/mhnuk2007/finsim/blob/a9f122d9e28edb8f6b727ad8f95a5de6883a5945/docs/requirements/m3-application-sandbox.md) · [Architecture #448](https://github.com/mhnuk2007/finsim/pull/448) · [Consultation #450](https://github.com/mhnuk2007/finsim/issues/450)
+[Main 3204253](https://github.com/mhnuk2007/finsim/tree/32042535619e65a19d8ebbabe943c96d543481c8) · [SRS v1.0](https://github.com/mhnuk2007/finsim/blob/a3a0c39602b314fafc983446fa90fb1d2f92b82f/docs/requirements/m3-application-sandbox.md) · [Architecture #448](https://github.com/mhnuk2007/finsim/pull/448) · [Consultation #450](https://github.com/mhnuk2007/finsim/issues/450)
 
 ## 1. Design goal
 
@@ -316,6 +316,7 @@ Use the sketch as an engine-owned contract per operation family. OperationIdenti
 | Store loses acceptance response | Repeat the original command with its original key and read the resource |
 | Worker loses engine ID | Query the durable binding. Block if identity remains unproven |
 | Capture becomes UNKNOWN | Retain hold, resolve original transfer and refresh authorization |
+| Destination rejects credit and reversal reply is lost | Keep `UNKNOWN` / `REVERSE_DEBIT`. Resolve the original transfer and verify the source reversal before evaluating hold release (Case F) |
 | Capture rejected with residual hold | Void or prove release before permitting another attempt |
 | Cancellation races confirmation | Serialize admission on intent. Once dispatch is possible, establish the outcome before reporting cancellation |
 | Partial or conflicting evidence | Block full recollection and fulfilment. Record an investigation |
@@ -424,13 +425,55 @@ Collect 50, dispute 20 and reject a refund of 35. Refund 30 and award 20. After 
 
 For a complete window supply a matching credit T1, another row repeating T1, a T2 credit of 14 against expected 15, a T3 reference with two candidates and external-only T4. Omit internal T5. Expect matched, duplicate, conflicting, ambiguous, missing internally and missing externally respectively. Repeat import without new cases. Submit a malformed amount in a separate statement and verify zero rows accepted.
 
+### F. Unsuccessful checkout with a lost reversal reply
+
+[Matrix #455](https://github.com/mhnuk2007/finsim/pull/455) FC-024 extends transfer case FC-005a through the merchant boundary. Apply [ADR 0001](../adr/0001-resolving-unknown-transfers.md) and the [transition plan #456](https://github.com/mhnuk2007/finsim/pull/456) restart rehearsal. Unlike Case A, the destination has definitively refused the credit. The missing evidence concerns the source reversal.
+
+```mermaid
+sequenceDiagram
+    participant C as Checkout worker
+    participant E as Engine
+    participant B as Buyer bank
+    participant M as Merchant bank
+    C->>E: Capture held USD 50
+    E->>B: Debit 50
+    B-->>E: Applied
+    E->>M: Credit 50
+    M-->>E: Rejected
+    E->>B: Reverse original debit
+    B--xE: Applied, reply lost
+    Note over C,E: UNKNOWN with REVERSE_DEBIT
+    Note over C: Restart with durable attempt
+    C->>E: Resolve original transfer
+    E->>B: Query reversal
+    B-->>E: Status unavailable
+    E-->>C: Still UNKNOWN
+    Note over C: Block replacement under either key
+    loop Resolve twice after status recovery
+        C->>E: Resolve original transfer
+        opt Reversal proof still needed
+            E->>B: Query original reversal
+            B-->>E: Completed
+        end
+        E-->>C: Original transfer REJECTED
+    end
+    C->>E: Inspect authorization and release eligible remainder
+    E-->>C: Zero reserved
+```
+
+1. **Arrange.** Use independent USD 100/20 buyer and merchant fixtures. Pin the run, order, attempt, authorization, transfer and engine keys. Bind the source reversal to `<transactionId>-rev` with `reversalOf` pointing to the original transfer. Use a deterministic barrier after the source applies the reversal and before acknowledgement. Participant balances move from 100/20 to 50/20 and back to 100/20.
+2. **Interrupt.** Suppress the reversal reply and keep reversal status unavailable. Restart the worker with its durable state, preserving the simulation run. Fence the former owner. If the run changed, quarantine the work. Never claim successful recovery from a fresh fixture.
+3. **Race retries.** While blocked, confirm the same order with the original key and then a different key. Replay the immutable receipt for the equivalent command. For the new key return the existing active attempt or a conflict. Inspect current evidence separately. Assert one attempt, 50 reserved and no replacement dispatch, destination credit retry or fulfilment.
+4. **Recover.** Restore status lookup and resolve the original transfer twice. Verify the applied reversal through its original identity. Both calls must report the original transfer as `REJECTED`. Read current authorization evidence, void any eligible remaining hold once and verify zero reserved. Only then allow a fresh attempt linked to the same order.
+5. **Assert.** Compare participant records with the platform journal and store independently. Count one applied debit, zero applied merchant credits, one applied reversal and zero net movement per account. Require no successful `HOLD_CAPTURE` journal, collection, fulfilment decision or shipping job. Check the repeat resolution adds no effect. Preserve the full causal trace.
+
 ## 12. Delivery, tests and operations
 
 | Phase | SRS coverage | Exit evidence |
 |---|---|---|
-| 3A | FR-01–03, T1 | Spring Boot and Python exercise current platform APIs. Label simulated notifications. Substitute the test adapter and measure onboarding |
-| 3B | FR-04–08, T2 | Race keys and interrupt dispatch before the ID returns. Recover or block safely |
-| 3C | FR-09–13, T3 | Run A and B, cancellation races, partial capture, event repair and resynchronization |
+| 3A | FR-01–03, T1 | Spring Boot and Python exercise current platform APIs. Run FC-024 through both clients and label all harness steps, including simulated notifications. Substitute the test adapter and measure onboarding |
+| 3B | FR-04–08, T2 | Race keys and interrupt dispatch before the ID returns. Recover or block safely. FC-024 verifies original binding and same-key and new-key retries after restart |
+| 3C | FR-09–13, T3 | Run A and B, cancellation races, partial capture, event repair and resynchronization. FC-024 verifies zero collection and fulfilment after compensation |
 | 3D | FR-14–19, T4 and T5 | Run C and E, open disputes and verify shared capacity |
 | 3E | FR-20–24, T5 and T6 | Run D, deadline boundaries, replay divergence, restart and lifecycle fencing |
 
