@@ -138,22 +138,33 @@ sequenceDiagram
         B--xF: Processed, reply lost
         F-->>S: UNKNOWN
         S->>F: Resolve original transfer
-        F->>B: Query original leg
-        B-->>F: Success confirmed
-        F->>F: Finish capture posting
+        F->>B: Query debit and credit legs
+        alt Credit outcome still inconclusive (ADR 0001)
+            B-->>F: Debit confirmed, credit inconclusive
+            F-->>S: UNKNOWN (keep USD 50 reserved, 0 fulfilments)
+            S->>F: Retry resolve original transfer
+            F->>B: Query original credit leg
+        end
+        B-->>F: Both legs confirmed
+        F->>F: Finish capture posting once
+        S->>F: Read current evidence
+        F-->>S: Collection confirmed
+        S->>S: Fulfil once
     else B. Store notification lost
         B-->>F: Success confirmed
         F->>F: Finish capture posting
-        F--xS: Notification lost
+        F--xS: Initial notification lost
+        S->>F: Read current evidence
+        F-->>S: Collection confirmed
+        S->>S: Fulfil once
+        F-->>S: Duplicate delivery 1 (same event ID)
+        S->>S: Acknowledge without reshipping
+        F-->>S: Duplicate delivery 2 (same event ID)
+        S->>S: Acknowledge without reshipping
     end
-    S->>F: Read current evidence
-    F-->>S: Collection confirmed
-    S->>S: Fulfil once
-    F-->>S: Repeated success event
-    S->>S: Acknowledge without reshipping
 ```
 
-**Case A.** The bank may already have moved funds while the platform remains uncertain. Verify one successful collection and one capture journal after recovery.
+**Case A.** The bank may already have moved funds while the platform remains uncertain. Under ADR 0001, a confirmed debit with an inconclusive credit query must keep the transfer `UNKNOWN`, preserve the USD 50 reservation, and permit zero fulfilments. Once both legs are confirmed complete, finish capture posting exactly once and allow fulfilment; repeated resolution must leave exactly one capture journal and one fulfilment.
 
 **Case B.** The platform has already posted the collection. Deliver the missed event twice after the store retrieves the outcome. Verify one fulfilment from the store’s records.
 
