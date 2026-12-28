@@ -178,7 +178,7 @@ The four files model the same narrow checkpoint profile of proposed [FC-024](htt
 
 | Example | Financial outcome | Why the verdict follows |
 |---|---|---|
-| [PASS](../../contract/testing/examples/financial-evidence-pass.json) | REJECTED | The source reversal applied, uncertainty retained the hold, resolution rejected the transfer, release cleared the hold and the store did not ship. |
+| [PASS](../../contract/testing/examples/financial-evidence-pass.json) | REJECTED | The source reversal applied, uncertainty retained the hold, resolution rejected the transfer, release cleared the hold and the store recorded zero fulfilment decisions and zero shipping jobs. |
 | [FAIL](../../contract/testing/examples/financial-evidence-fail.json) | REJECTED | Two debits are reported after replay. The missing shipping probe cannot mask that contradiction. |
 | [INCOMPLETE](../../contract/testing/examples/financial-evidence-incomplete.json) | REJECTED | The store continuity probe and shipping-job count were unavailable. Four records are confirmed present. The fifth remains unverified. |
 | [UNRUN](../../contract/testing/examples/financial-evidence-unrun.json) | No observation | A test definition exists without an execution. |
