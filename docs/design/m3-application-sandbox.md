@@ -148,6 +148,7 @@ erDiagram
 | payment_attempt | Intent, attempt number, funding alias, status and authorization ID. Partial unique index for one live, uncertain or review attempt per intent |
 | commerce_command | Unique S + operation + key, target, canonical request, immutable accepted response and execution reference |
 | engine_binding | Unique operation identity, engine key, run, expected request, authorization or transfer ID, owner, generation and last observation |
+| commerce_work | Durable logical work record (ADR 0012 §10): unique per binding and step, execution or observation mode, owner token, epoch, lease, version, retry schedule, and original run and generation. Crash before in-memory wakeup must still rediscover pending work from storage alone without duplicate execution |
 | collection | Unique intent and scoped source transfer, amount, currency, capture evidence and capacity version |
 | return_claim | Collection, business reference, kind, amount, reserved or posted or released status and adjustment reference |
 | dispute_action | Case, sequence, actor, rule version, deadline, reason and evidence |
@@ -290,7 +291,7 @@ Unlike a lost bank reply, this interruption occurs after the engine knows the ou
 
 ```java
 public interface FinancialOperationLookup {
-    Optional<OperationBinding> find(OperationIdentity identity);
+    LookupResult find(OperationIdentity identity); // Found | NotFound | Conflict | Unavailable (ADR 0010)
 }
 ```
 
