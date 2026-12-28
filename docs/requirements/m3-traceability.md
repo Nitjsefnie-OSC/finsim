@@ -94,8 +94,8 @@ Use the T groups to locate delivery phases in section 6. Collect evidence as soo
 | Gate | Group and functional range | Test strategy sections | Exit evidence |
 |---|---|---|---|
 | 3A | T1 · FR-01–03 | §§2–4, 6 | A, B and F with both clients over existing APIs. Mark harness-only steps and record adapter and onboarding results |
-| 3B | T2 · FR-04–08 | §§3–5, 7 | FC-022 and FC-024. Durable identity, interruption and explicit block when proof is unavailable |
-| 3C | T3 · FR-09–13 | §§3–5, 7 | FC-011a, FC-011b, FC-011c, FC-011d and FC-024. Event repair, cursor boundaries and eligible versus blocked shipment |
+| 3B | T2 · FR-04–08 | §§3–7 | FC-022 and FC-024. Durable identity, interruption, explicit block when proof is unavailable, and M3B access control (NFR-05: merchant ownership, command/resource scope, operator separation, original-run isolation) |
+| 3C | T3 · FR-09–13 | §§3–7 | FC-011a, FC-011b, FC-011c, FC-011d and FC-024. Event repair, cursor boundaries, eligible versus blocked shipment, and M3C event/cursor ownership checks (NFR-05) |
 | 3D | T4 · FR-14–18 and T5 · FR-19 | §§3–5 | FC-012, FC-013, FC-021 and admission portion of FC-014a. Capacity and independent matching |
 | 3E | T5 · FR-20–21 and T6 · FR-22–24 | §§3–7 | Complete FC-014a, FC-014b and FC-023. Award once, reproduce evidence, detect divergence and fence lifecycle changes |
 
