@@ -105,7 +105,7 @@ Use the [glossary](https://github.com/mhnuk2007/finsim/pull/445), [domain model]
 | FR-05 | Bind each mutation to its command type, original scope, key and equivalent payload. Replay returns the original command result. Conflicting reuse must fail without a second effect. Current-state reads remain independent of replay. |
 | FR-06 | Before dispatch, preserve enough information to recover the original attempt after interruption. Concurrent confirmations must return the same active operation or a conflict. |
 | FR-07 | If the transaction ID never reaches the caller, recover the original reference from durable evidence or remain blocked. Report the run, order, attempt, last confirmed step, missing evidence and operator lookup procedure. Keep fulfilment and replacement blocked until evidence proves the outcome. Never select a payment by amount, timestamp or balance alone. Automatic redispatch requires proof of safe identity recovery. |
-| FR-08 | Resolve an uncertain leg using the original transfer. Read current transfer and authorization evidence after recovery. A stale replay response cannot overwrite a newer outcome. A definitive rejection permits another attempt only after outstanding effects are cleared. |
+| FR-08 | Resolve an uncertain leg using the original transfer. Read current transfer and authorization evidence after recovery. A stale replay response cannot overwrite a newer outcome. When the destination rejects credit after debit, preserve `UNKNOWN` / `REVERSE_DEBIT` while reversal evidence is inconclusive. Block replacement and fulfilment across restarts and confirmation key changes. A new attempt requires proof of any required reversal and release of all remaining holds. |
 
 ### 3C — Collection and fulfilment
 
@@ -171,7 +171,7 @@ stateDiagram-v2
     Created --> Processing: Confirm
     Created --> Cancelled: Cancel
     Processing --> Authorized: Hold approved
-    Processing --> Rejected: Definitive rejection
+    Processing --> Rejected: Rejected without outstanding effects
     Processing --> Uncertain: Outcome unknown
     Authorized --> Collecting: Automatic collection
     Authorized --> Cancelled: Safe release confirmed
@@ -191,7 +191,7 @@ stateDiagram-v2
 
 ## 7. Worked acceptance scenarios
 
-Use fresh USD fixtures with no fees or unrelated activity. Run A and B independently.
+Use a fresh USD fixture for each scenario, with no fees or unrelated activity. The table below illustrates the successful collection path for A and B.
 
 | Step | Buyer settled | Reserved | Available | Merchant settled |
 | --- | ---: | ---: | ---: | ---: |
@@ -219,6 +219,22 @@ Also cover refund `businessRef` uniqueness against a fresh USD 50 collection:
 
 Also submit a malformed JSON statement containing one valid and one invalid row. Verify the error identifies the invalid row and neither row enters matching.
 
+### F — Unsuccessful checkout with a lost reversal reply
+
+[Financial correctness matrix #455](https://github.com/mhnuk2007/finsim/pull/455) · FC-024 · FR-06–09 · [Transition plan #456](https://github.com/mhnuk2007/finsim/pull/456) · 3A–3C
+
+Start with USD 100 for the buyer and USD 20 for the merchant. Hold 50 for one order. Record the order, attempt, authorization, original transfer and leg references.
+
+| Step | Buyer / merchant at participants | Required outcome |
+|---|---|---|
+| Apply the buyer debit and definitively reject the merchant credit | 50 / 20 | Compensate the original debit. No collection or fulfilment |
+| Apply the source reversal, lose its reply and make its status unavailable | 100 / 20 | Keep the original transfer `UNKNOWN` with `REVERSE_DEBIT`. Preserve the full 50 reservation even though participant balances have recovered |
+| Restart the recovery worker. Retry confirmation first with the original key, then with a different key for the same order | 100 / 20 | Neither retry creates replacement work. Keep fulfilment blocked while evidence is missing |
+| Restore status lookup and resolve the original transfer twice | 100 / 20 | Both resolutions show `REJECTED` after the reversal is proven. Repeating resolution changes no financial effect |
+| Inspect the authorization separately and release any eligible remainder | 100 / 20 | Verify zero reserved before permitting a fresh attempt. Keep the failed attempt and reversal linked to the order |
+
+Independently verify one applied debit, zero applied merchant credits and one applied reversal. Require zero net movement on each account, no successful capture journal, zero successful collections, zero fulfilment decisions and zero shipping jobs. Stop before executing another purchase. An unavailable observation makes the result incomplete.
+
 ## 8. Non-functional requirements
 
 | ID | Acceptance condition |
@@ -238,9 +254,9 @@ Also submit a malformed JSON statement containing one valid and one invalid row.
 
 | Test group | Requirements | Required evidence |
 | --- | --- | --- |
-| T1 Setup and portability | FR-01–03, NFR-06, 08, 10 | Clean setup, both clients, adapter substitution and onboarding report. |
-| T2 Identity and interruption | FR-04–08, NFR-01, 02, 09 | Key conflicts, concurrent attempts, lost ID, restart and original-leg lookup. |
-| T3 Checkout and delivery | FR-09–13, NFR-01, 02 | Cases A and B, cancellation race, partial capture, event repair and cursor recovery. |
+| T1 Setup and portability | FR-01–03, NFR-06, 08, 10 | Clean setup, both clients, adapter substitution, onboarding report and Case F with labelled harness steps. |
+| T2 Identity and interruption | FR-04–08, NFR-01, 02, 09 | Key conflicts, concurrent attempts, lost ID, restart and original-leg lookup. Case F must block replacement under both keys until reversal proof and hold release. |
+| T3 Checkout and delivery | FR-09–13, NFR-01, 02 | Cases A and B for successful collection, Case F for zero fulfilments after compensation, cancellation race, partial capture, event repair and cursor recovery. |
 | T4 Returns and statements | FR-14–18, NFR-01, 09 | Cases C (including `businessRef` replay/conflict/distinct-ref cases) and E, disputed capacity and immutable review history. |
 | T5 Disputes | FR-19–21, NFR-01, 05 | Case D, deadline boundaries, representment, arbitration and linked adjustments. |
 | T6 Replay and operations | FR-22–24, NFR-03–05, 07, 09 | Repeated replay, injected divergence, reset isolation, sanitized exports and performance report. |
