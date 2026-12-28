@@ -209,7 +209,7 @@ Use a fresh USD fixture for each scenario, with no fees or unrelated activity. T
 **C — Concurrent refunds and business identity.** After returning 15, capacity is 35. Submit claims of 25 and 20 concurrently. At most one can reserve capacity. If 25 wins and its reply is lost, only 10 remains available until resolution. A confirmed failure restores 35.
 
 Also cover refund `businessRef` uniqueness against a fresh USD 50 collection:
-- Same collection, same `businessRef`, and equivalent USD 15 payload under a new `Idempotency-Key` → recover the original refund or return a conflict, with one movement and USD 35 remaining.
+- Same collection, same `businessRef`, and equivalent USD 15 payload under a new `Idempotency-Key` → recover the original refund identity and outcome without another reservation or movement, leaving USD 35 remaining.
 - Same `businessRef` with a changed amount → conflict without changing the reservation or posting.
 - Two independent USD 15 refunds with distinct `businessRef`s → both succeed, leaving USD 20.
 
@@ -254,9 +254,9 @@ Independently verify one applied debit, zero applied merchant credits and one ap
 
 | Test group | Requirements | Required evidence |
 | --- | --- | --- |
-| T1 Setup and portability | FR-01–03, NFR-06, 08, 10 | Clean setup, both clients, adapter substitution, onboarding report and Case F with labelled harness steps. |
-| T2 Identity and interruption | FR-04–08, NFR-01, 02, 09 | Key conflicts, concurrent attempts, lost ID, restart and original-leg lookup. Case F must block replacement under both keys until reversal proof and hold release. |
-| T3 Checkout and delivery | FR-09–13, NFR-01, 02 | Cases A and B for successful collection, Case F for zero fulfilments after compensation, cancellation race, partial capture, event repair and cursor recovery. |
+| T1 Setup and portability | FR-01–03, NFR-06, 08, 10 | Clean setup, both clients, adapter substitution, onboarding report and Case F demonstrated via existing engine APIs with labelled harness steps (recording the evidence source per phase: 3A existing APIs → 3B labelled integration fixture → 3C full merchant checkout). |
+| T2 Identity and interruption | FR-04–08, NFR-01, 02, 05, 09 | Key conflicts, concurrent attempts, lost ID, restart and original-leg lookup. Verify merchant ownership, command/resource scope, operator separation and original-run isolation (NFR-05). Case F uses a labelled 3B integration fixture (before automatic capture turns on in 3C) to verify interrupted compensation, blocking replacement under both keys until reversal proof and hold release. |
+| T3 Checkout and delivery | FR-09–13, NFR-01, 02, 05 | Cases A and B for successful collection, Case F repeated through full merchant checkout (zero fulfilments after compensation), event delivery and cursor ownership (NFR-05), cancellation race, partial capture, event repair and cursor recovery. |
 | T4 Returns and statements | FR-14–18, NFR-01, 09 | Cases C (including `businessRef` replay/conflict/distinct-ref cases) and E, disputed capacity and immutable review history. |
 | T5 Disputes | FR-19–21, NFR-01, 05 | Case D, deadline boundaries, representment, arbitration and linked adjustments. |
 | T6 Replay and operations | FR-22–24, NFR-03–05, 07, 09 | Repeated replay, injected divergence, reset isolation, sanitized exports and performance report. |
