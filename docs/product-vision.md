@@ -112,7 +112,9 @@ Use one currency, no fees and no unrelated account activity. Run two independent
 | Lost bank reply | The bank processes a USD 50 payment but its reply is lost. | Preserve uncertainty and resolve the original attempt without collecting again. |
 | Lost store notification | Payment succeeds, but the store misses the notification and later receives it twice. | Retrieve the confirmed outcome and fulfil the order once. |
 
-In each case, verify one successful collection and one fulfilment. Refund USD 15. Compare each account with its own opening balance. The customer should be down USD 35 and the merchant up USD 35. Recreate the platform and participant fixtures and reproduce both cases in CI.
+For the lost-store-notification case, because merchant notification infrastructure is still proposed, start with a small store-side notification harness that drops the initial success notification, retrieves the confirmed payment outcome, and delivers the same logical success event twice as separate delivery attempts (preserving the same event identity across both). Assert after each delivery that fulfilment count remains exactly one and no additional collection occurs.
+
+In each case, verify one successful collection and one fulfilment. Refund USD 15. Compare each account with its own opening balance against participant and ledger fixtures independently. The customer should be down USD 35 and the merchant up USD 35. Recreate the platform and participant fixtures and reproduce both cases in CI.
 
 FinSim supplies financial evidence. The store proves fulfilment. The demonstration establishes payment and posting behavior. Institutional clearing and final settlement require separate evidence.
 
