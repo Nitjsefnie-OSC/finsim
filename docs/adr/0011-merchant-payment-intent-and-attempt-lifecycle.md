@@ -333,7 +333,7 @@ The following proposed checks extend SRS T2 and T3. Require real commit boundari
 | PI-001–005 | Valid creation, duplicate creation, changed amount, invalid money and invalid alias. One scoped objective and zero unauthorized dispatches |
 | PI-006–010 | Confirm, race keys, replay, authorize and collect. One attempt, no fulfilment on hold alone, one collection |
 | PI-011–014 | Lose authorization, debit, credit and capture replies separately. Recover original references without new execution |
-| PI-015–018 | Clear rejection, lose reversal reply, retry with another key while uncertain and retry explicitly after clearance. Only the last creates another attempt |
+| PI-015–018 | Clear rejection, lose reversal reply, retry with another key while uncertain, delayed Confirmation B admitted *after* A clears to `REJECTED` without referencing the rejected attempt/version, and explicit retry after clearance carrying a replacement precondition (`expectedVersion` or `replacesAttemptId`, checked *after* replaying any already-admitted key receipt). Only the explicit retry creates another attempt |
 | PI-019–022 | Cancel untouched intent, release unused hold, race confirmation and cancel after collection. Force both winners. No false CANCELLED outcome |
 | PI-023–025 | Expiry before and during capture, then unexpected partial capture. Preserve protected funds and block unsafe progression |
 | PI-026–029 | Refund, dispute, duplicate notification and stale response. PAID remains terminal and no duplicate fulfilment occurs |
