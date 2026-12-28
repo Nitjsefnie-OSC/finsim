@@ -270,7 +270,7 @@ A successful replay cannot satisfy the restart gate. A restarted platform connec
 
 | Group | Minimum content |
 |---|---|
-| Identity | Report schema, candidate and test revisions, case and branch ID, unique execution ID, attempt number, optional prior-run reference. |
+| Identity | Report schema, candidate and test revisions, case and branch ID, unique execution ID, attempt number, omit `priorExecutionId` on attempt 1 and require the immediately preceding execution ID on every retry. |
 | Expectation | Separate fixture reference and expected values. Freeze required observations before execution. Do not let the component being tested decide which checks apply. |
 | Observation | Source component, scope, barrier, operation and leg identifiers, currency, exact values, effect count and evidence reference. Missing observations remain absent with a reason. Never default them to zero. |
 | Evaluation | Each invariant with expected and observed values, result and reason. Include per-account signed deltas, hold, journal count, business decision and receiver evidence as applicable. |
