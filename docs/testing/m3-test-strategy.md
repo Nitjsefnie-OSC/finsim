@@ -72,6 +72,8 @@ A gate inherits earlier checks. Rows below assign first responsibility. Re-run c
 
 ## 4. Reference experiments A–F
 
+Use a versioned, machine-readable shared M3A reference fixture (following `contract/fixtures/adr0001-unknown-recovery-cases.json`) consumed by both the Spring Boot store and the Python HTTP client — covering scenario definitions, opening balances, virtual clock origin, fault configuration, expected participant effects, journal expectations and fulfilment counts. Label each observation with its source (`participant`, `platform`, `merchant`, or `harness`), which is especially important in **Scenario F** where participant balances return to opening values while the platform still holds an unresolved reversal and protected reservation.
+
 Use independent fresh USD fixtures for each client and branch. Buyer opens at 100 and merchant at 20. Attempt 50 without fees. Derive expected balances from the scenario, never from the API response under test.
 
 ### A. Lost bank reply
@@ -142,14 +144,14 @@ Hold bank HTTP responses open and verify unrelated orders can progress and datab
 | NFR-02 Recovery | Exercise section 5 at process boundaries. Require safe progress or a durable blocked case with original scope, missing evidence and a documented recovery route |
 | NFR-03 Repeatability | Execute each reference scenario three times from fresh fixtures. Compare normalized evidence and report the first mismatch |
 | NFR-04 Isolation | Run two parallel jobs with identical keys and references but different faults and clocks. Require separate balances, events, cursors, case records and shipping evidence |
-| NFR-05 Data and access | Deny wrong-merchant reads, cross-run commands, forged destinations and store access to controls. Advance virtual time independently of credential validity. Scan logs, traces and exports for seeded synthetic secret markers |
+| NFR-05 Data and access | Gate early at M3B/T2 (merchant ownership, command/resource scope, operator separation, original-run isolation) and M3C/T3 (event delivery and cursor ownership), extended by T5/T6. Deny wrong-merchant reads, cross-run commands, forged destinations and store access to controls. Advance virtual time independently of credential validity. Scan logs, traces and exports for seeded synthetic secret markers |
 | NFR-06 Compatibility | Exercise both HTTP clients without a required SDK, existing platform clients, four mandatory participant operations, optional ATM behaviour, schema examples and module boundaries |
 | NFR-07 Performance | Establish baseline after 3A. Freeze regression budgets before release evaluation. Compare equivalent hardware, dataset, concurrency, warm-up and duration. Report throughput, p50/p95/p99, errors, backlog age and drain time under normal and faulted load |
 | NFR-08 Usability | Observe at least three first-time users from installed prerequisites to verified payment. Target a median of 15 minutes or less. Record downloads separately, assistance and unsuccessful attempts |
 | NFR-09 Operability | Reconstruct one order through intent, attempt, transfer, legs, journal, event and store decision using sanitized references. Attach recovery diagnostics for a blocked case |
 | NFR-10 Accessibility | Complete reference UI flows by keyboard. Check visible focus, readable text status, error recovery and announcements without colour dependence. Record browser and assistive technology used |
 
-For replay, preserve fixture and rule versions, seed, ordered commands, fault draws, participant observations, virtual time changes and delivery barriers. Normalize generated IDs by mapping their relationships, never by dropping them. Compare exact signed deltas, reservations, journal and correction links, case transitions, event order and fulfilment counts. Deliberately alter one expected effect in a copy and verify the comparator identifies the first mismatch. Reject incompatible manifests before execution. Report recorded stub playback separately from independent execution.
+For replay, preserve fixture and rule versions, seed, ordered commands, fault draws, participant observations, virtual time changes and delivery barriers. Normalize generated IDs by mapping their relationships, never by dropping them. Compare exact signed deltas, reservations, journal and correction links, case transitions, event order and fulfilment counts. Deliberately alter one expected effect in a copy — including controlled negative cases injecting a duplicate debit, a balanced duplicate journal, or a posting to the wrong account — and verify each fails the corresponding financial assertion and identifies the first mismatch. Reject incompatible manifests before execution. Report recorded stub playback separately from independent execution.
 
 ## 7. Upgrade, rollback and lifecycle rehearsals
 
