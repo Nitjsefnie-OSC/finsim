@@ -140,27 +140,71 @@ def check_header_breakpoints(page, origin):
     desktop_nav = page.get_by_role("navigation", name="Primary navigation")
     menu = page.get_by_role("button", name="Toggle navigation menu")
     theme = page.get_by_role("button", name="Toggle color theme")
-    for width in (768, 1023, 1024):
+    brand = page.get_by_role("link", name="FinSim", exact=True).first
+    for width, size in ((768, 100), (1023, 100), (1024, 100), (1023, 200), (1024, 200), (1024, 100)):
         page.set_viewport_size({"width": width, "height": 850})
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", size)
+        page.evaluate("() => document.fonts.ready")
         check_width(page)
-        if width < 1024:
+        brand.focus()
+        check_inside(brand, width, 68, "Brand")
+        if width < 1024 or size == 200:
             expect(desktop_nav).to_be_hidden()
             expect(menu).to_be_visible()
+            for control in (theme, menu):
+                page.keyboard.press("Tab")
+                expect(control).to_be_focused()
+                check_inside(control, width, 68, "Compact header control")
+            page.keyboard.press("Enter")
+            mobile = page.get_by_role("navigation", name="Mobile navigation")
+            expect(mobile).to_be_visible()
+            for link in mobile.get_by_role("link").all():
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+                check_inside(link, width, 850, "Focused mobile link", top=68)
+            menu.click()
+            expect(mobile).to_be_hidden()
         else:
             expect(desktop_nav).to_be_visible()
             expect(menu).to_be_hidden()
-            github = desktop_nav.get_by_role("link", name="GitHub", exact=True)
-            check_inside(github, width, 850, "Desktop GitHub link")
-        check_inside(theme, width, 850, "Theme button")
+            links = desktop_nav.get_by_role("link").all()
+            if not links:
+                raise AssertionError("Desktop navigation has no links")
+            for link in links:
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+                check_inside(link, width, 68, "Desktop navigation link")
+            page.keyboard.press("Tab")
+            expect(theme).to_be_focused()
+        check_inside(theme, width, 68, "Theme button")
 
 
 def check_header_menu(page, origin):
     menu = page.get_by_role("button", name="Toggle navigation menu")
-    for width, height in ((390, 480), (844, 390), (667, 375)):
-        page.goto(origin + "/quickstart/")
+    theme = page.get_by_role("button", name="Toggle color theme")
+    brand = page.get_by_role("link", name="FinSim", exact=True).first
+    desktop_nav = page.get_by_role("navigation", name="Primary navigation")
+    # Include 320 CSS px reflow and a separate enlarged-text scenario.
+    for width, height, text_size in (
+        (320, 400, 100),
+        (390, 480, 100),
+        (844, 390, 100),
+        (667, 375, 100),
+        (320, 400, 200),
+    ):
         page.set_viewport_size({"width": width, "height": height})
+        page.goto(origin + "/quickstart/")
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", text_size)
+        context = f"{width}x{height} at {text_size}% text"
         check_width(page)
-        menu.press("Enter")
+        expect(desktop_nav).to_be_hidden()
+        for control, name in ((brand, "Brand"), (theme, "Theme button"), (menu, "Menu button")):
+            expect(control).to_be_visible()
+            check_inside(control, width, 68, f"{name} at {context}")
+        theme.focus()
+        page.keyboard.press("Tab")
+        expect(menu).to_be_focused()
+        page.keyboard.press("Enter")
         expect(menu).to_have_attribute("aria-expanded", "true")
         panel = page.locator("header").first.locator("xpath=following-sibling::div[1]")
         expect(panel).to_be_visible()
@@ -169,15 +213,21 @@ def check_header_menu(page, origin):
             "scrollable: el.scrollHeight > el.clientHeight})"
         )
         if scroll["overflowY"] not in ("auto", "scroll") or not scroll["scrollable"]:
-            raise AssertionError(f"Mobile menu must scroll internally at {width}x{height}: {scroll}")
+            raise AssertionError(f"Mobile menu must scroll internally at {context}: {scroll}")
         panel_box = panel.bounding_box()
         if not panel_box or panel_box["y"] + panel_box["height"] > height + 1:
-            raise AssertionError(f"Mobile menu extends past {height}px: {panel_box}")
-        last = panel.get_by_role("link", name="GitHub", exact=True)
-        last.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
-        last.focus()
-        expect(last).to_be_focused()
-        check_inside(last, width, height, f"Last mobile menu link at {width}x{height}", top=68)
+            raise AssertionError(f"Mobile menu extends past viewport at {context}: {panel_box}")
+        mobile_nav = panel.get_by_role("navigation", name="Mobile navigation")
+        expect(mobile_nav).to_be_visible()
+        links = mobile_nav.get_by_role("link").all()
+        if not links:
+            raise AssertionError("Mobile navigation has no links")
+        expect(menu).to_be_focused()
+        for link in links:
+            page.keyboard.press("Tab")
+            expect(link).to_be_focused()
+            check_inside(link, width, height, f"Focused mobile navigation link at {context}", top=68)
+        check_width(page)
 
 
 def run(origin):
