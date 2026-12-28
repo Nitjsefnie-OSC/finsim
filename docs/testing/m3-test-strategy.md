@@ -1,6 +1,6 @@
 # M3 test strategy
 
-**Proposed · 28 December 2026 · [Main 7019a35](https://github.com/mhnuk2007/finsim/tree/7019a352901173aba62fccc0671511d2a7ea4099)**
+**Proposed · 28 December 2026 · [Main c19989e](https://github.com/mhnuk2007/finsim/tree/c19989e0f80db37c06e98d7987d7b00486335713)**
 
 Can an independent application prove what happened to an order after a lost reply, even if the store, financial engine and banks disagree temporarily? This strategy defines how to collect that proof, when to stop processing and what evidence permits a phase to advance.
 
@@ -10,10 +10,11 @@ The [current roadmap](../roadmap.md) includes disputes, reconciliation and recor
 
 | Reviewed input | Role in this strategy |
 |---|---|
-| [SRS #451](https://github.com/mhnuk2007/finsim/pull/451) · [a3a0c39](https://github.com/mhnuk2007/finsim/blob/a3a0c39602b314fafc983446fa90fb1d2f92b82f/docs/requirements/m3-application-sandbox.md) | Required behaviour, FR and NFR identifiers, cases A–F and groups T1–T6 |
-| [SDD #452](https://github.com/mhnuk2007/finsim/pull/452) · [4ec836a](https://github.com/mhnuk2007/finsim/blob/4ec836ada20ffa5b5785121b81a234648610b796/docs/design/m3-application-sandbox.md) | Transaction boundaries, identity lookup, inbox, shipping policy and deadlines |
-| [Correctness matrix #455](https://github.com/mhnuk2007/finsim/pull/455) · [2bd8ff7](https://github.com/mhnuk2007/finsim/blob/2bd8ff77222680797b13212ac0520a675842c134/docs/testing/financial-correctness-matrix.md) | Expected effects, FC identifiers, source suites and evidence record |
-| [Transition plan #456](https://github.com/mhnuk2007/finsim/pull/456) · [ebb19f0](https://github.com/mhnuk2007/finsim/blob/ebb19f09a817605a312178a7cc657b421314045c/docs/architecture/transition-plan.md) | Activation order, inherited checks, rollback and release decisions |
+| [SRS #451](https://github.com/mhnuk2007/finsim/pull/451) · [5ddca0e](https://github.com/mhnuk2007/finsim/blob/5ddca0e736cda2cb81ca0b80380ae3bbd1c848ec/docs/requirements/m3-application-sandbox.md) | Required behaviour, FR and NFR identifiers, cases A–F and groups T1–T6 |
+| [SDD #452](https://github.com/mhnuk2007/finsim/pull/452) · [029887a](https://github.com/mhnuk2007/finsim/blob/029887af96fcce0be2c0ff324722d6b7cbdb1a48/docs/design/m3-application-sandbox.md) | Transaction boundaries, identity lookup, inbox, shipping policy and deadlines |
+| [Correctness matrix #455](https://github.com/mhnuk2007/finsim/pull/455) · [428b813](https://github.com/mhnuk2007/finsim/blob/428b813b58b63f1b7100c787a6e69604aa800224/docs/testing/financial-correctness-matrix.md) | Expected effects, FC identifiers, source suites and evidence record |
+| [Transition plan #456](https://github.com/mhnuk2007/finsim/pull/456) · [c40c461](https://github.com/mhnuk2007/finsim/blob/c40c461a75321681de1bf0b624b927541b863f32/docs/architecture/transition-plan.md) | Activation order, inherited checks, rollback and release decisions |
+| [financial evidence report v1, #465](https://github.com/mhnuk2007/finsim/blob/264e6930fbe4656ba727413e81b1df7ca569a52a/docs/testing/financial-evidence-report.md) | Trusted plan, source bindings, manifest, restart proof, group rules and verdicts |
 
 These are review baselines. Reconcile later changes against accepted ADRs and the [OpenAPI contract](../../contract/finsim-v1.openapi.yaml) before treating proposals as implemented. This document adds no tests, routes, migrations or CI jobs. All proposed results start **UNRUN**. Scope is synthetic, self-hosted and single-currency per checkout fixture. Institutional finality, live banking, hosted checkout, outbound webhooks and manual merchant capture are outside this release.
 
@@ -29,6 +30,21 @@ Use JDK 21 and the Gradle wrapper. Use JUnit Jupiter and AssertJ for Java assert
 | Orchestration | Drive existing API with scripted participant replies and faults before processing and after application | Call logs and traces distinguish retries from effects. Mock call counts cannot prove bank balances |
 | End to end | Run Spring Boot store and Python client separately over HTTP using the same versioned cases and independent bank state | Capture bank effects, platform records and store decisions independently. Label simulated notifications and missing probes |
 | Operational | Kill and restart processes, rehearse upgrades, reset and replay, inspect browser workflows | Retain restart boundaries, migration history, generation and shipping evidence. Distinguish full process death from a thrown exception |
+
+### Execution topology and scope of proof
+
+Freeze the plan before execution. Record the following dimensions separately under [#465](https://github.com/mhnuk2007/finsim/pull/465) §§2–5. A conformance run can terminate a real process while its peers are HTTP stubs. One execution-mode label cannot describe that combination.
+
+| Dimension | Required evidence |
+|---|---|
+| Objective and selection | Case, branch, client, profile, systemUnderTest IDs, approved checks, candidate and test revisions, fixture reference, seed and ruleset |
+| Environment and topology | Local or CI environment, unique component IDs, initiating, responding and observing roles, implementation revisions, capabilities and behaviour profiles. Record processGroup, persistence, storeGroup, shared dependencies and reset policy for each component |
+| Inputs and isolation | Pinned run and generation, initial balances, virtual origin, actual clock changes, original commands, selected faults and barrier markers. Keep synthetic identifiers scoped to the execution |
+| Interruption | NONE, SIMULATED_FAILURE or PROCESS_TERMINATION. Record the exact target, old and new process incarnations, supervisor proof, retained stores and original bindings. Keep response loss separate from process death |
+| Recovery | NONE, ORIGINAL_OPERATION, ISOLATED_REPLAY or RECORDED_REPLAY. Issue distinct reports for restart and replay. A fresh reconstruction cannot prove continuity |
+| Provenance | Authorize a component, observation method and boundary per assertion. Label controlled doubles, test probes and historical inputs. Verify the artifact producer and actual topology against the plan |
+
+The driver issues commands and injects faults. Collectors only read. Check participant-owned applied legs, platform-owned transfer, hold and ledger evidence, commerce events, store decisions and receiver effects at their respective sources. Use independent connections to observe commits. Never infer independent storage from process separation or a shipment from a job. A stub profile cannot satisfy an independent participant gate.
 
 ### The observation protocol
 
@@ -56,6 +72,17 @@ Run every baseline branch in the matrix. Keep matrix fixtures unchanged. In part
 | FC-018, FC-019, FC-020 | ATM compensation, uncertain dispense and exact input validation |
 
 Explicitly close three evidence gaps before claiming full baseline coverage. Race simultaneous first submissions rather than sequential replays. Kill a worker after a participant effect and verify independent counts after restart. Send the raw decimal token or string required by each contract for `1.0000000000000001` without client rounding and verify rejection with zero effects. Record the transmitted representation.
+
+### Proposed additional transfer regressions
+
+Exercise matrix §3 with fresh fixtures. Keep these proposed additions distinct from the inherited list in transition plan §3. Track their scope and results separately until adopted. Carry relevant evidence into T2 for FR-08 and NFR-01/02, and measure progress under NFR-07. The same-run tests do not replace cross-run isolation under NFR-04.
+
+| Branch | Deterministic exercise and oracle |
+|---|---|
+| FC-025a | Block A's original credit lookup after an applied credit loses its reply. Race recovery twice. Use unrelated funded B on separate institutions. Observe B's committed settlement while A is still blocked, then release A and verify one original completion each |
+| FC-025b | Repeat on disjoint accounts at one institution. Gate A only, outside shared fixture locks. Record lock owners, pool occupancy and progress of B to distinguish a harness bottleneck from platform-wide serialization |
+| FC-025c | Keep A's credit status unavailable through the configured retry budget while B commits on a healthy route. Prove UNKNOWN / RETRY_CREDIT, no inferred failure and no replacement. Restore lookup and verify original effects once. Inspect hold protection only in a separately declared authorization variant |
+| FC-026 | Race distinct debits of USD 50 and 30 from one USD 70 account. Use separate transactions and a common start barrier. Permit safe serialization. Reconcile the winner's debit, matching credit, losing rejection, recipient balances and one journal against the frozen joint rule |
 
 ### Expanded M3 track
 
@@ -134,6 +161,14 @@ Instrument test-only barriers at durable boundaries. Wait for an observed commit
 | Shipping receiver acts before reply | Query the stable shipping reference before retry. Suspend if no deduplication or lookup is available. Verify receiver effects separately |
 | Cursor invalid, expired or stale | Reject wrong scope or generation. On expiry scan stable pages at a fresh high-water mark while adding a transition. Resume after the mark and reconcile outstanding orders without gaps |
 
+For FC-025a–c use the matrix's USD 100/20 pairs, funded 50 and 30 transfers, separate identities and scoped fault targets. Capture causal proof of A blocked, B committed and only then A released or lookup restored. For the outage variant also witness exhaustion before restoration. Bound the wait and always unblock during cleanup. A completion after cleanup cannot satisfy progress. A verified violation of a frozen bound fails. A broken observation barrier leaves the claim incomplete absent contradiction. Recheck participant counts and account postings after resolution and terminal replay.
+
+For FC-026 use #465 §6 `SHARED_ACCOUNT_SINGLE_WINNER` revision 1. Bind the four inputs (a-terminal, b-terminal, closing-nonnegative, debits) to raw observations. Recompute the two permitted tuples from matrix §3, including exact recipient deltas. Force both winners in separate controlled schedules as well as the free race. Include a negative evaluator control where A wins but 40 remains. Reject both failures on the healthy fixture. Never pick an expected branch after the race.
+
+For the proposed commerce path, retain [ADR 0010](https://github.com/mhnuk2007/finsim/pull/459) §4 and [ADR 0011](https://github.com/mhnuk2007/finsim/pull/460) eligibility. Exercise [ADR 0012](https://github.com/mhnuk2007/finsim/pull/461) CM-017–020, CM-024 and CM-041 separately for stale owners, delayed originals and nested permit interruption. Pair with [ADR 0013](https://github.com/mhnuk2007/finsim/pull/464) EV-009–012, EV-033 and EV-035 for stream order, restart without redelivery and stale receipts. A resumed paused worker is a fencing test. It cannot establish a process restart.
+
+Before claiming 3B recovery readiness for 3C automatic capture, terminate the declared recovery process after a witnessed commit and restart with original durable storage. For each protected record, freeze a recordPresent FLAG at the restart barrier. Verify the same run, generation, store and operation, old process exit, new incarnation and absence of destructive reset. Authoritative record loss fails. An unavailable probe is incomplete unless another fact contradicts the plan. Quarantine work when the original context cannot be recovered. A safe block proves only the approved blocked path. It does not prove successful resumption.
+
 Hold bank HTTP responses open and verify unrelated orders can progress and database connections are returned. Capture lock waits, owner version and transaction boundaries. The last-confirmed-observation rule permits a local decision before delayed v5 becomes known. It cannot guarantee cancellation of a shipment already dispatched.
 
 ## 6. Replay, isolation and quality gates
@@ -193,9 +228,18 @@ Inspect test XML under `finsim-api/build/test-results/test/` for skipped suites 
 
 Keep deterministic failures reproducible locally without paid services. Split expensive suites by fixture ownership. A failed run remains in the report even if a retry passes. Preserve seeds and the first failure before cleanup. Assign an owner and regression issue for flaky results. Quarantine cannot satisfy a mandatory check.
 
+### Cross-language execution plan
+
+1. Start with the four version 1 ADR 0001 cases (FC-002a, FC-002b, FC-003a, FC-003b) on the Spring stub profile. Freeze USD 1,000/500 and a transfer of 100. Require operation-specific journal deltas and applied leg counts after resolution and again after terminal replay.
+2. Run Java → Python independently, then Java → Python → Node.js → Go → Java as four directed pairs. The first four independent runs are included in the 16-run rotation. Keep a changed seed or opening state in a separately versioned fixture.
+3. Expand to all 12 directed pairs of different implementations, four cases each (48 total including the rotation). Four same-language pairs in distinct instances add 16 for an optional 64. Exclude stubs, restart, merchant and contention variants from these totals. Missing measurements cannot become a PASS.
+4. Measure costs before making full coverage mandatory. Start with focused checks on relevant PRs and propose scheduled full runs. Keep Spring Boot store and Python application client evidence separate from bank language combinations.
+
 ## 9. Evidence and promotion
 
-Use the matrix evidence record for each client, case branch and revision. Link the requirement, accepted ADR where applicable, implementation issue, executable test, run URL and sanitized observations. Include fixture identity, initial and final positions, interim uncertainty, calls versus effects, review flags, trace, journal links, reservations, event and shipping counts. Record target and measured values separately.
+Validate raw UTF-8 first, rejecting duplicate keys, noncanonical integer tokens and lossy conversions. Validate Draft 2020-12 structure next. Independently recompute typed comparisons, causal ordering, continuity and group predicates from the pinned plan and artifacts. Verify exact scale-eight money and authoritative source bindings. Reject substituted expectations, invalid inputs and unsupported verdicts. Exclude ILLUSTRATIVE reports from promotion. Treat an unavailable observation as missing with a reason, never as zero.
+
+Attach the versioned EXECUTION_EVIDENCE report, immutable manifest references, evaluator identity and attempt chain in [#458 §8](https://github.com/mhnuk2007/finsim/pull/458). Aggregate only the selected eligible attempts under #465 §6. Preserve failed attempts and their disposition. Use the matrix evidence record for each client, case branch and revision. Link the requirement, accepted ADR where applicable, implementation issue, executable test, run URL and sanitized observations. Include fixture identity, initial and final positions, interim uncertainty, calls versus effects, review flags, trace, journal links, reservations, event and shipping counts. Record target and measured values separately.
 
 | Result | Meaning |
 |---|---|
