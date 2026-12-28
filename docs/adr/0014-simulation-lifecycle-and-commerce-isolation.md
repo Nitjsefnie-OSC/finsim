@@ -333,7 +333,8 @@ Track a durable transition identity, environment, source and target run IDs and 
 stateDiagram-v2
     [*] --> ACTIVE
     ACTIVE --> PREPARING: Exclusive replacement
-    PREPARING --> ACTIVE: Proven precommit abort
+    PREPARING --> ACTIVE: Proven precommit abort (from ACTIVE)
+    PREPARING --> FAILED_RESTORE: Proven precommit abort (from FAILED_RESTORE)
     PREPARING --> RESTORE_PENDING: Database commit
     RESTORE_PENDING --> ACTIVATING: Activate prepared state
     ACTIVATING --> ACTIVE: Final durable confirmation
@@ -359,7 +360,7 @@ stateDiagram-v2
 | Failure marker write also fails | Keep local dispatch disabled. Treat durable pending state as unsafe. Retain diagnostics |
 | Process exits in any window | Follow ADR 0005 startup and §16 quarantine, including a previous durable `ACTIVE` |
 
-Never repeat an uncertain transition blindly. A best-effort failure marker cannot be the only safeguard. For supported startup initialization, keep readiness closed until the fresh baseline is complete. Fail startup on baseline failure. This decision requires addressing #360 without extending snapshot scope.
+Never repeat an uncertain transition blindly. A best-effort failure marker cannot be the only safeguard. For the delayed failure-marker race on the #360 baseline (where the coordinator releases the drain before the failure handler reads the active run ID), pause transition A before its failure-marker write and attempt recovery reset B: if B can complete, resume A and verify its stale write cannot alter B's active state, generation or transition identity; if recovery is serialized, prove B stays blocked until A releases that boundary. Either way, retain A's failure against its original target. For supported startup initialization, keep readiness closed until the fresh baseline is complete. Fail startup on baseline failure. This decision requires addressing #360 without extending snapshot scope.
 
 ### 13. Fence durable work and completion
 
@@ -702,16 +703,16 @@ The following 70 proposed checks supplement existing cases. They are unexecuted 
 
 | ID | Required observation |
 |---|---|
-| LC-023 | Proven precommit abort preserves source state |
+| LC-023 | Proven precommit abort preserves source state: from `ACTIVE` it remains `ACTIVE`; from `FAILED_RESTORE` mutations remain blocked, original failure evidence survives and no replacement run becomes active until a subsequent successful reset |
 | LC-024 | Persist pending state throughout incomplete activation |
 | LC-025 | Kill after database commit and before activation. Observe startup isolation |
 | LC-026 | Participant activation failure closes admission |
 | LC-027 | Kill after activation before final confirmation. No false success |
-| LC-028 | Failure to persist the failure marker cannot reopen dispatch |
-| LC-029 | Inspect an uncertain commit before retry |
+| LC-028 | Failure to persist the failure marker cannot reopen dispatch; pausing A before its failure-marker write while attempting recovery reset B either prevents stale A from changing B's active state, generation or transition identity or keeps B blocked until A releases, retaining A's failure against its original target |
+| LC-029 | Inspect an uncertain commit before retry, including verifying whether delayed failure marker A targeted an earlier transition than B |
 | LC-030 | Pending restoration refuses financial execution |
 | LC-031 | Failed restoration refuses financial execution |
-| LC-032 | Authorized reset recovery observes external isolation requirements |
+| LC-032 | Authorized reset recovery observes external isolation requirements; aborting an authorized reset from `FAILED_RESTORE` before commit keeps admission closed, preserves failure evidence and activates no replacement run until a subsequent successful reset |
 | LC-033 | Failed baseline initialization prevents readiness |
 
 ### Workers and recovery
