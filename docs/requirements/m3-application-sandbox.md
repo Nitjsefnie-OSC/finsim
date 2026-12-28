@@ -121,8 +121,8 @@ Use the [glossary](https://github.com/mhnuk2007/finsim/pull/445), [domain model]
 
 | ID | Required behaviour |
 | --- | --- |
-| FR-14 | Accept full or partial refunds against a confirmed collection. Preserve the original amount. Expose each return’s identity, amount, currency, outcome and linked financial operation. |
-| FR-15 | Reserve refundable value before dispatch. Concurrent claims cannot exceed capacity. Retain uncertain reservations and release only after definitive failure or safe cancellation. Prevent overlap with dispute claims. |
+| FR-14 | Accept full or partial refunds against a confirmed collection, carrying a scoped `businessRef` that identifies the logical return independently of `Idempotency-Key`. Enforce uniqueness on source collection and `businessRef`. Preserve the original amount. Expose each return’s identity, `businessRef`, amount, currency, outcome and linked financial operation. |
+| FR-15 | Reserve refundable value before dispatch. Concurrent claims cannot exceed capacity, and a repeated `businessRef` under a new `Idempotency-Key` must recover the original refund (when equivalent) or conflict (when changed) rather than create a second refund within remaining capacity. Retain uncertain reservations and release only after definitive failure or safe cancellation. Prevent overlap with dispute claims. |
 | FR-16 | Accept a versioned synthetic JSON statement with source, statement identity, row identity, account, reference, direction, currency, amount and booking time. Reject a malformed statement atomically with row-level diagnostics. Add CSV later using the same validation and matching rules. |
 | FR-17 | Match independently sourced rows to FinSim evidence. Identify matched, missing on either side, duplicate, conflicting and ambiguous records. Preserve source rows and matching rationale. Identical reimport creates no duplicate result or financial effect. |
 | FR-18 | Keep unresolved discrepancies available for investigation. Record reviewer, evidence, reason and outcome. A match or manual review cannot silently change a posting. |
@@ -206,7 +206,12 @@ Use fresh USD fixtures with no fees or unrelated activity. Run A and B independe
 
 **B — Lost store notification.** Commit the collection, suppress delivery, let the store inspect the result and deliver the event twice. Verify one fulfilment using the store’s own records.
 
-**C — Concurrent refunds.** After returning 15, capacity is 35. Submit claims of 25 and 20 concurrently. At most one can reserve capacity. If 25 wins and its reply is lost, only 10 remains available until resolution. A confirmed failure restores 35.
+**C — Concurrent refunds and business identity.** After returning 15, capacity is 35. Submit claims of 25 and 20 concurrently. At most one can reserve capacity. If 25 wins and its reply is lost, only 10 remains available until resolution. A confirmed failure restores 35.
+
+Also cover refund `businessRef` uniqueness against a fresh USD 50 collection:
+- Same collection, same `businessRef`, and equivalent USD 15 payload under a new `Idempotency-Key` → recover the original refund or return a conflict, with one movement and USD 35 remaining.
+- Same `businessRef` with a changed amount → conflict without changing the reservation or posting.
+- Two independent USD 15 refunds with distinct `businessRef`s → both succeed, leaving USD 20.
 
 **D — Dispute overlap.** In a fresh case collect 50 and contest 20. After reservation, 30 remains eligible. Reject a refund of 35. Return 30, then award the 20 claim. Total returned equals 50. Repeat the decision and verify no further movement. In a separate run reject the claim and verify capacity release.
 
@@ -236,7 +241,7 @@ Also submit a malformed JSON statement containing one valid and one invalid row.
 | T1 Setup and portability | FR-01–03, NFR-06, 08, 10 | Clean setup, both clients, adapter substitution and onboarding report. |
 | T2 Identity and interruption | FR-04–08, NFR-01, 02, 09 | Key conflicts, concurrent attempts, lost ID, restart and original-leg lookup. |
 | T3 Checkout and delivery | FR-09–13, NFR-01, 02 | Cases A and B, cancellation race, partial capture, event repair and cursor recovery. |
-| T4 Returns and statements | FR-14–18, NFR-01, 09 | Cases C and E, disputed capacity and immutable review history. |
+| T4 Returns and statements | FR-14–18, NFR-01, 09 | Cases C (including `businessRef` replay/conflict/distinct-ref cases) and E, disputed capacity and immutable review history. |
 | T5 Disputes | FR-19–21, NFR-01, 05 | Case D, deadline boundaries, representment, arbitration and linked adjustments. |
 | T6 Replay and operations | FR-22–24, NFR-03–05, 07, 09 | Repeated replay, injected divergence, reset isolation, sanitized exports and performance report. |
 
