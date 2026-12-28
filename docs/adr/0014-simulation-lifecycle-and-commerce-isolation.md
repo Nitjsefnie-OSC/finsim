@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-28
 - **Deciders:** @mhnuk2007 and eligible maintainers under [governance](../../GOVERNANCE.md)
-- **Comment period ends:** Seven full days after the public proposal opens.
+- **Comment period ends:** 2027-01-04 at 18:23:19 UTC, seven full days after [PR #467](https://github.com/mhnuk2007/finsim/pull/467) opened on 2026-12-28 at 18:23:19 UTC.
 - **Target:** M3B–M3E, subject to [roadmap consultation #450](https://github.com/mhnuk2007/finsim/issues/450)
 
 ## Context
