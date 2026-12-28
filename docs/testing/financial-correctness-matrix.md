@@ -1,8 +1,8 @@
 # Financial correctness regression matrix
 
-**Version 1.0 · Proposed M2 baseline and M3 extensions · 28 December 2026**
+**Version 1.1 · Proposed M2 baseline and M3 extensions · 28 December 2026**
 
-[Reviewed source 7019a35](https://github.com/mhnuk2007/finsim/tree/7019a352901173aba62fccc0671511d2a7ea4099) · [Roadmap](../roadmap.md) · [Consultation #450](https://github.com/mhnuk2007/finsim/issues/450) · [ADR 0001](../adr/0001-resolving-unknown-transfers.md) · [Ledger](../architecture/ledger.md) · [Authorizations](../architecture/authorizations.md) · [Simulation lifecycle](../architecture/simulation-lifecycle.md)
+[Reviewed source c19989e](https://github.com/mhnuk2007/finsim/tree/c19989e0f80db37c06e98d7987d7b00486335713) · [Roadmap](../roadmap.md) · [Consultation #450](https://github.com/mhnuk2007/finsim/issues/450) · [ADR 0001](../adr/0001-resolving-unknown-transfers.md) · [Ledger](../architecture/ledger.md) · [Authorizations](../architecture/authorizations.md) · [Simulation lifecycle](../architecture/simulation-lifecycle.md)
 
 Use this matrix to answer three questions after a fault. Which financial effects actually happened? What does the platform know? What may safely happen next?
 
@@ -61,6 +61,25 @@ Each row inherits section 1. Use the named suite fixture where amounts differ fr
 | FC-019 | Lose dispense reply or compensation reply | QUERY_DISPENSE must not redispatch cash. Confirm actual dispense before compensation. For COMPENSATE_UNFULFILLED recover original credit. Escalate conflicting evidence | A |
 | FC-020 | Submit invalid currency, malformed money or unsupported precision | Reject invalid request before financial effects. Include 1.0000000000000001 as a precision probe. No silent normalization | W for validation. Gap — demonstrate exact probe across clients |
 
+### Paired transfers and shared funds
+
+These four proposed extensions use fresh synthetic **transfer** fixtures, independent of the USD 50 checkout in section 4. They supplement the M2 regression families enumerated in [transition plan #456](https://github.com/mhnuk2007/finsim/pull/456) §3. Track them separately as UNRUN pending adoption. Reuse their evidence in M3 only for the same tested topology and guarantee.
+
+For FC-025a–c use two transfers A and B in one run, separate keys, leg IDs and account pairs. Give each sender USD 100 and each recipient USD 20. Send 50 on A and 30 on B, without fees or overdraft. Lose A's credit reply after application. Stop A at a witnessed recovery barrier before it can confirm the credit. Submit two resolution requests for A and wait for the first blocked observation before starting B. Gate every path that can return A's credit status, including duplicate lookups. Keep the fault specific to A. Let the driver open the barrier only after B commits or a predeclared safety timeout expires.
+
+| ID | Setup and stimulus | Required observations and recovery | Source or gap |
+|---|---|---|---|
+| FC-025a | Use independent routes. Hold A's status response while B runs | Prove B commits before release, ending 70/50. Release A, resolve the original to COMPLETED and verify 50/70. Per transfer require D/C/R 1/1/0 and one settlement, unchanged after repeated resolution and original-key replay | Proposed · independent progress |
+| FC-025b | Repeat with disjoint accounts at the same healthy institution. Pause only A's response outside shared fixture locks | Require the same causal order and outcomes as FC-025a. Check each account separately and show that B progresses without waiting for A's recovery. Capture shared connection and lock evidence | Proposed · account isolation |
+| FC-025c | Make A's credit status unavailable on a separate route. Keep B healthy and finish B while A remains unresolved | B completes once at 70/50. A's participant balances may already be 50/70. Preserve UNKNOWN, RETRY_CREDIT and the original binding through bounded retries. No replacement, inferred rejection or speculative reversal. Restore lookup and prove one original completion with D/C/R 1/1/0 | Proposed · route isolation |
+| FC-026 | Race two distinct healthy transfers from **one** USD 70 account, A for 50 and B for 30. Start both recipients at 20. No fees, overdraft, other writes or injected faults | Allow serialization. Exactly one completes, the other is definitively rejected. Require the joint result below, no overdraft, orphan hold, extra posting or deadlock, and unchanged counts after replay of both keys | Proposed · shared-account contention |
+
+For FC-025c, break observation at the engine boundary while retaining an independent test probe, or mark missing evidence INCOMPLETE. There is no card hold in these ordinary transfers. For a separately identified checkout variant, verify protection of any unresolved reservation through retry exhaustion and proof before release. Keep FC-024's reversal and hold assertions separate.
+
+For FC-026 freeze both legal tuples before execution. In order (winner, source close, A recipient close, B recipient close), allow only (A, 20, 70, 20) or (B, 40, 20, 50), USD. Require one original debit and matching credit on the winner, zero applied effects on the loser, zero reversals and exactly one matching settlement. Verify participant effects and platform deltas by account and operation. Both requests failing, or A winning with 40 remaining, fails even if totals balance. Apply §6 of the proposed [financial evidence report v1, #465](https://github.com/mhnuk2007/finsim/blob/264e6930fbe4656ba727413e81b1df7ca569a52a/docs/testing/financial-evidence-report.md) with `SHARED_ACCOUNT_SINGLE_WINNER` revision 1 and independent recipient and journal checks.
+
+These cases exercise distinct operations. Keep FC-007b for simultaneous admission of one command. For commerce stale ownership and delayed requests after an absent lookup, reuse [ADR 0012](https://github.com/mhnuk2007/finsim/pull/461) CM-017–020, CM-024 and CM-041 with [ADR 0010](https://github.com/mhnuk2007/finsim/pull/459) §4. A coordinated pause does not prove process death.
+
 ## 4. Proposed M3 extensions
 
 Use fresh USD 100 buyer and USD 20 merchant fixtures with no fees. Collect 50 unless stated. A confirmed collection leaves 50/70 and no remaining hold. Verify both Spring Boot and Python integrations, with separate store evidence for fulfilment. Label harness-generated notifications. These rows are proposed and do not count toward the M2 baseline.
@@ -108,10 +127,14 @@ From the repository root use JDK 21 and a working Docker environment for Postgre
 
 Review the test XML under `finsim-api/build/test-results/test/` for skipped tests and failures. Attach a CI run or sanitized report and the exact scenario evidence to the tracking issue. A green build alone does not establish every matrix assertion. Use witnessed participant fixtures or isolated test probes where the public contract lacks observations. Never publish credentials or real financial records.
 
-Copy one evidence record per branch of a scenario. Use stable FC IDs in issues, tests and release notes. Preserve previous results by revision.
+Use one [proposed v1 report](https://github.com/mhnuk2007/finsim/pull/465) per candidate, case branch, client, topology and attempt. For FC-025a–c and FC-026 use caseId FC-025 or FC-026 with branch a, b, c or shared-account respectively. Pin the definition and fixture before dispatch. Record both transfer identities, their signed account deltas and the barrier sequence from independent sources. Test for extra effects under other keys too. Keep the driver separate from read-only observers. An absent artifact cannot prove zero.
+
+Use [strategy #457](https://github.com/mhnuk2007/finsim/pull/457) §§2, 5 and 9 and [traceability #458](https://github.com/mhnuk2007/finsim/pull/458) §8. The following is a review index into the evidence bundle. Only validated EXECUTION_EVIDENCE counts. Exclude illustrations and reject malformed submissions before verdict aggregation. Copy one evidence record per branch of a scenario. Use stable FC IDs in issues, tests and release notes. Preserve previous results by revision.
 
 ```text
-FC ID / matrix version / result / reviewer:
+FC ID / branch / matrix and report revisions / result / reviewer:
+Trusted definition / client / topology / objective / interruption / recovery:
+Execution ID / attempt number / prior ID / evaluator and ruleset / artifact manifest:
 Commit / CI URL / suite and method / execution time:
 Requirement or ADR / implementation issue / test revision:
 Fixture version / run ID / seed / virtual time / fault stage:
