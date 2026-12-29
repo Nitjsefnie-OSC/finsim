@@ -92,10 +92,14 @@ export default function ProductPage() {
               <p className="mt-2 text-base text-[var(--muted)]">
                 Callers supply an{" "}
                 <code className="font-mono text-[var(--ink)]">Idempotency-Key</code> header on
-                every financial mutation. Replaying the same key returns the original outcome, and
-                retrying an <code className="font-mono text-[var(--ink)]">UNKNOWN</code> transfer
+                financial mutations (see the API catalogue for per-operation rules). Replaying the
+                same key and payload returns the original outcome, while a changed payload returns{" "}
+                <code className="font-mono text-[var(--ink)]">409 IDEMPOTENCY_CONFLICT</code>. A
+                matching replay of an <code className="font-mono text-[var(--ink)]">UNKNOWN</code>{" "}
+                or stale <code className="font-mono text-[var(--ink)]">IN_PROGRESS</code> transfer
                 is blocked with{" "}
-                <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>.
+                <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>{" "}
+                until the original transfer is resolved.
               </p>
             </div>
           </div>
