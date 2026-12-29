@@ -174,10 +174,14 @@ function AppShell({
     retry: false,
   });
 
+  const networks = networksQuery.data;
+  const isRequestedNetworkInvalid = Boolean(
+    networks && networks.length > 0 && !networks.some((n) => n.id === networkId),
+  );
+
   useEffect(() => {
-    const networks = networksQuery.data;
     if (!networks || networks.length === 0) return;
-    if (!networks.some((n) => n.id === networkId)) {
+    if (isRequestedNetworkInvalid) {
       setNetworkId(networks[0].id);
       setActiveTransfer(null);
       setPendingTxId(null);
@@ -225,7 +229,7 @@ function AppShell({
   };
 
   useEffect(() => {
-    if (!pendingTxId) return;
+    if (!pendingTxId || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
       const fetched = deepLinkedTransferQuery.data;
       setActiveTransfer(fetched);
@@ -241,9 +245,10 @@ function AppShell({
     deepLinkedTransferQuery.isError,
     mode,
     apiBaseUrl,
+    isRequestedNetworkInvalid,
     setActiveTransfer,
     setPendingTxId,
-      showToast,
+    showToast,
   ]);
 
   const handleModeChange = (nextMode: ConnectionMode) => {
@@ -296,6 +301,8 @@ function AppShell({
     clearStoredOperatorToken();
     setOperatorToken("");
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
+    setActiveTransfer(null);
+    setPendingTxId(null);
     bumpScope();
     queryClient.invalidateQueries();
     showToast("Cleared session operator token", "info");
@@ -579,6 +586,7 @@ function AppShell({
               activeTransfer={activeTransfer}
               onTransferCreated={upsertTransferInScope}
               onOpenLiveAuth={handleOpenLiveAuth}
+              scopeEpoch={scopeEpoch}
             />
           )}
           {tab === "traces" && (

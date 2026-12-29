@@ -16,7 +16,7 @@ const { api, workbench } = vi.hoisted(() => ({
 vi.mock("@/api/client", () => ({
   createFinSimApi: () => api,
   getStoredApiBaseUrl: () => "",
-  getStoredOperatorToken: () => "",
+  getStoredOperatorToken: () => window.sessionStorage.getItem("finsim.operatorToken") ?? "",
   setStoredApiBaseUrl: vi.fn(),
   setStoredOperatorToken: vi.fn(),
   clearStoredOperatorToken: vi.fn(),
@@ -277,6 +277,54 @@ describe("App shell", () => {
     await user.click(screen.getByRole("button", { name: "Reset" }));
     act(() => sentBeforeReset({ ...savedTransfer, transactionId: "tx-late-before-reset" }));
     expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+  });
+
+  it("lets invalid-network fallback take precedence over deep-linked transaction restoration", async () => {
+    api.listNetworks.mockResolvedValue([
+      { id: "sandbox", currencies: ["USD"], members: ["bank-a", "bank-b"], createdAt: "2026-01-01T00:00:00Z", provenance: "SYNTHETIC" },
+    ]);
+    api.getTransfer.mockResolvedValue({ ...savedTransfer, state: "UNKNOWN", pendingAction: "RETRY_CREDIT" });
+    window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=missing&tx=tx-restored");
+
+    renderWithProviders(<App />);
+
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get("network")).toBe("sandbox");
+      expect(params.get("tx")).toBeNull();
+    });
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+  });
+
+  it("clears active selection and ignores pending lookup when clearing the operator token", async () => {
+    const user = userEvent.setup();
+    let resolveLookup!: (tx: TransferResponse) => void;
+    api.getTransfer.mockReturnValue(
+      new Promise<TransferResponse>((resolve) => {
+        resolveLookup = resolve;
+      }),
+    );
+    window.sessionStorage.setItem("finsim.operatorToken", "secret-token");
+    window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=sandbox&tx=tx-deferred");
+
+    renderWithProviders(<App />);
+    await waitFor(() => expect(api.getTransfer).toHaveBeenCalledWith("tx-deferred"));
+    act(() => workbench.onTransferCreated!({ ...savedTransfer, state: "UNKNOWN", pendingAction: "RETRY_CREDIT" }));
+    expect(await screen.findByText(savedTransfer.transactionId)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Configure Live API connection and Operator Token" }));
+    const clearBtn = await screen.findByRole("button", { name: "Clear" });
+    await user.click(clearBtn);
+
+    await act(async () => {
+      resolveLookup({ ...savedTransfer, transactionId: "tx-deferred", state: "UNKNOWN", pendingAction: "RETRY_CREDIT" });
+    });
+
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
+    });
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+    window.sessionStorage.removeItem("finsim.operatorToken");
   });
 
   it("renders a single semantic h1, Docs/Home links, theme aria-label, and accurate robots meta", async () => {

@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   Terminal,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { getStoredOperatorToken } from "@/api/client";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -36,6 +36,7 @@ interface WorkbenchViewProps {
   activeTransfer: TransferResponse | null;
   onTransferCreated: (tx: TransferResponse) => void;
   onOpenLiveAuth?: () => void;
+  scopeEpoch?: number;
 }
 
 export function WorkbenchView({
@@ -44,6 +45,7 @@ export function WorkbenchView({
   activeTransfer,
   onTransferCreated,
   onOpenLiveAuth,
+  scopeEpoch = 0,
 }: WorkbenchViewProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
@@ -65,9 +67,27 @@ export function WorkbenchView({
   );
   const [showGuide, setShowGuide] = useState(false);
 
+  // Monotonic scope version incremented on any mode, origin, network, or parent scopeEpoch change.
+  // Captured at mutation/preset initiation so late callbacks cannot leak across scopes even when
+  // TanStack Query refreshes onSuccess/onError closures on rerender.
+  const viewScope = `${mode}\u0000${apiBaseUrl}\u0000${networkId}\u0000${scopeEpoch}`;
+  const viewScopeRef = useRef(viewScope);
+  const scopeVersionRef = useRef(0);
+  useLayoutEffect(() => {
+    if (viewScopeRef.current !== viewScope) {
+      viewScopeRef.current = viewScope;
+      scopeVersionRef.current += 1;
+    }
+  }, [viewScope]);
+  const captureScope = () => {
+    const version = scopeVersionRef.current;
+    return () => scopeVersionRef.current === version;
+  };
+
   useEffect(() => {
     setSentKeys(new Set());
-  }, [mode, apiBaseUrl, networkId]);
+    setErrorState(null);
+  }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
   useEffect(() => {
     return () => {
@@ -156,6 +176,7 @@ export function WorkbenchView({
   };
 
   const transferMutation = useMutation({
+    onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) =>
       api.createTransfer(networkId, usedKey, {
         from: { institutionId: fromInst, accountReference: fromAcc },
@@ -163,7 +184,11 @@ export function WorkbenchView({
         money: { amount, currency },
         reference,
       }),
-    onSuccess: (tx, usedKey) => {
+    onSuccess: (tx, usedKey, context) => {
+      if (!context?.isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(usedKey);
       setErrorState(null);
       onTransferCreated(tx);
@@ -182,10 +207,14 @@ export function WorkbenchView({
         showToast(`Transfer ${tx.transactionId} state: ${tx.state}`, "info");
       }
     },
-    onError: (err) => handleMutationError(err, "Transfer failed"),
+    onError: (err, _usedKey, context) => {
+      if (!context?.isSameScope()) return;
+      handleMutationError(err, "Transfer failed");
+    },
   });
 
   const replayMutation = useMutation({
+    onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) =>
       api.createTransfer(networkId, usedKey, {
         from: { institutionId: fromInst, accountReference: fromAcc },
@@ -193,7 +222,11 @@ export function WorkbenchView({
         money: { amount, currency },
         reference,
       }),
-    onSuccess: (tx, usedKey) => {
+    onSuccess: (tx, usedKey, context) => {
+      if (!context?.isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(usedKey);
       setErrorState(null);
       onTransferCreated(tx);
@@ -203,10 +236,14 @@ export function WorkbenchView({
         "success",
       );
     },
-    onError: (err) => handleMutationError(err, "Replay failed"),
+    onError: (err, _usedKey, context) => {
+      if (!context?.isSameScope()) return;
+      handleMutationError(err, "Replay failed");
+    },
   });
 
   const conflictMutation = useMutation({
+    onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) => {
       const conflictReference = reference.endsWith("-CONFLICT")
         ? `${reference.slice(0, 130)}-ALT`
@@ -220,7 +257,11 @@ export function WorkbenchView({
         reference: conflictReference,
       });
     },
-    onSuccess: (tx, usedKey) => {
+    onSuccess: (tx, usedKey, context) => {
+      if (!context?.isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(usedKey);
       setErrorState(null);
       onTransferCreated(tx);
@@ -230,26 +271,39 @@ export function WorkbenchView({
         "info",
       );
     },
-    onError: (err) => handleMutationError(err, "Idempotency conflict test failed"),
+    onError: (err, _usedKey, context) => {
+      if (!context?.isSameScope()) return;
+      handleMutationError(err, "Idempotency conflict test failed");
+    },
   });
 
   const resolveMutation = useMutation({
+    onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (txId: string) => api.resolveTransfer(txId),
-    onSuccess: (tx) => {
+    onSuccess: (tx, _txId, context) => {
+      if (!context?.isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
       showToast(`Transfer ${tx.transactionId} resolved (${tx.state})`, "success");
     },
-    onError: (err) => handleMutationError(err, "Resolve failed"),
+    onError: (err, _txId, context) => {
+      if (!context?.isSameScope()) return;
+      handleMutationError(err, "Resolve failed");
+    },
   });
 
   const quickToggleTimeout = async (institutionId: string) => {
+    const isSameScope = captureScope();
     setErrorState(null);
     const existing = findTimeoutFaultForTarget(faultsQuery.data ?? [], institutionId);
     try {
       if (existing?.faultId) {
         await api.deleteFault(existing.faultId);
+        if (!isSameScope()) return;
         showToast(`Cleared fault on ${institutionId}`, "info");
       } else {
         await api.addFault({
@@ -258,18 +312,22 @@ export function WorkbenchView({
           times: 1,
           probability: 1.0,
         });
+        if (!isSameScope()) return;
         showToast(`Injected 1x TIMEOUT fault on ${institutionId}`, "warning");
       }
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     } catch (err) {
+      if (!isSameScope()) return;
       handleMutationError(err, "Failed to update fault rule");
     }
   };
 
   const runHappyPathPreset = async () => {
+    const isSameScope = captureScope();
     setErrorState(null);
     try {
       await clearAllFaults();
+      if (!isSameScope()) return;
       setFromInst("bank-a");
       setFromAcc("ACC-1");
       setToInst("bank-b");
@@ -286,25 +344,33 @@ export function WorkbenchView({
         money: { amount: "100.00", currency: "USD" },
         reference: "HAPPY-PATH",
       });
+      if (!isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
       showToast(`Transfer ${tx.transactionId} completed ($100.00)`, "success");
     } catch (err) {
+      if (!isSameScope()) return;
       handleMutationError(err, "Preset failed");
     }
   };
 
   const runTimeoutPreset = async () => {
+    const isSameScope = captureScope();
     setErrorState(null);
     try {
       await clearAllFaults();
+      if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
         type: "TIMEOUT",
         times: 1,
         probability: 1.0,
       });
+      if (!isSameScope()) return;
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
@@ -323,6 +389,10 @@ export function WorkbenchView({
         money: { amount: "50.00", currency: "USD" },
         reference: "TIMEOUT-DEMO",
       });
+      if (!isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
@@ -335,20 +405,24 @@ export function WorkbenchView({
         showToast(`Transfer ${tx.transactionId} finished with state ${tx.state}`, "info");
       }
     } catch (err) {
+      if (!isSameScope()) return;
       handleMutationError(err, "Scenario failed");
     }
   };
 
   const runDuplicateDeliveryPreset = async () => {
+    const isSameScope = captureScope();
     setErrorState(null);
     try {
       await clearAllFaults();
+      if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
         type: "DUPLICATE_DELIVERY",
         times: 1,
         probability: 1.0,
       });
+      if (!isSameScope()) return;
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
@@ -367,6 +441,10 @@ export function WorkbenchView({
         money: { amount: "25.00", currency: "USD" },
         reference: "DUP-DELIVERY",
       });
+      if (!isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
@@ -375,14 +453,17 @@ export function WorkbenchView({
         "success",
       );
     } catch (err) {
+      if (!isSameScope()) return;
       handleMutationError(err, "Scenario failed");
     }
   };
 
   const runLostAckAfterProcessingPreset = async () => {
+    const isSameScope = captureScope();
     setErrorState(null);
     try {
       await clearAllFaults();
+      if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
         type: "TIMEOUT",
@@ -391,6 +472,7 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
+      if (!isSameScope()) return;
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
@@ -409,6 +491,10 @@ export function WorkbenchView({
         money: { amount: "50.00", currency: "USD" },
         reference: "LOST-ACK-DEMO",
       });
+      if (!isSameScope()) {
+        queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        return;
+      }
       markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
@@ -421,6 +507,7 @@ export function WorkbenchView({
         showToast(`Transfer ${tx.transactionId} finished with state ${tx.state}`, "info");
       }
     } catch (err) {
+      if (!isSameScope()) return;
       handleMutationError(err, "Scenario failed");
     }
   };
