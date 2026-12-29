@@ -11,7 +11,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FinSimApiProvider, useFinSimApi } from "@/api/FinSimApiContext";
 import {
   clearStoredOperatorToken,
@@ -76,6 +76,8 @@ interface AppShellProps {
   setActiveTransfer: React.Dispatch<React.SetStateAction<TransferResponse | null>>;
   pendingTxId: string | null;
   setPendingTxId: React.Dispatch<React.SetStateAction<string | null>>;
+  scopeEpoch: number;
+  setScopeEpoch: React.Dispatch<React.SetStateAction<number>>;
 }
 
 function AppShell({
@@ -93,6 +95,8 @@ function AppShell({
   setActiveTransfer,
   pendingTxId,
   setPendingTxId,
+  scopeEpoch,
+  setScopeEpoch,
 }: AppShellProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi();
   const queryClient = useQueryClient();
@@ -170,13 +174,28 @@ function AppShell({
     retry: false,
   });
 
+  const isNetworkValidationPending = networksQuery.isPending;
+  const networks = networksQuery.data;
+  const isRequestedNetworkInvalid = Boolean(
+    networks && networks.length > 0 && !networks.some((n) => n.id === networkId),
+  );
+
   useEffect(() => {
-    const networks = networksQuery.data;
     if (!networks || networks.length === 0) return;
-    if (!networks.some((n) => n.id === networkId)) {
+    if (isRequestedNetworkInvalid) {
       setNetworkId(networks[0].id);
+      setActiveTransfer(null);
+      setPendingTxId(null);
+      setScopeEpoch((n) => n + 1);
     }
-  }, [networksQuery.data, networkId, setNetworkId]);
+  }, [
+    networksQuery.data,
+    networkId,
+    setNetworkId,
+    setActiveTransfer,
+    setPendingTxId,
+    setScopeEpoch,
+  ]);
 
   const selectTransfer = (tx: TransferResponse) => {
     setActiveTransfer(tx);
@@ -188,8 +207,30 @@ function AppShell({
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
   };
 
+  // Async results reach the shell through callbacks created by the render that started the
+  // request. Apply them only if mode, origin and network still match that render.
+  // scopeEpoch changes on every scope-affecting action, including ones that keep mode, origin
+  // and network the same (Reset, token change, switching away and back).
+  const scopeKey = `${mode}\u0000${apiBaseUrl}\u0000${networkId}\u0000${scopeEpoch}`;
+  const scopeKeyRef = useRef(scopeKey);
+  useLayoutEffect(() => {
+    scopeKeyRef.current = scopeKey;
+  }, [scopeKey]);
+  const isCurrentScope = () => scopeKeyRef.current === scopeKey;
+  const bumpScope = () => setScopeEpoch((n) => n + 1);
+  const upsertTransferInScope = (tx: TransferResponse) => {
+    if (!isCurrentScope()) {
+      queryClient.invalidateQueries({ queryKey: ["transfers"] });
+      return;
+    }
+    upsertTransfer(tx);
+  };
+  const selectTransferInScope = (tx: TransferResponse) => {
+    if (isCurrentScope()) selectTransfer(tx);
+  };
+
   useEffect(() => {
-    if (!pendingTxId) return;
+    if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
       const fetched = deepLinkedTransferQuery.data;
       setActiveTransfer(fetched);
@@ -205,9 +246,11 @@ function AppShell({
     deepLinkedTransferQuery.isError,
     mode,
     apiBaseUrl,
+    isNetworkValidationPending,
+    isRequestedNetworkInvalid,
     setActiveTransfer,
     setPendingTxId,
-      showToast,
+    showToast,
   ]);
 
   const handleModeChange = (nextMode: ConnectionMode) => {
@@ -218,6 +261,7 @@ function AppShell({
     setActiveTransfer(null);
     setPendingTxId(null);
     setNetworkId("sandbox");
+    bumpScope();
     queryClient.clear();
     showToast(`Switched to ${nextMode === "live" ? "Live API" : "Demo"} mode`, "info");
   };
@@ -228,6 +272,7 @@ function AppShell({
     setActiveTransfer(null);
     setPendingTxId(null);
     setNetworkId("sandbox");
+    bumpScope();
     queryClient.invalidateQueries();
     showToast("Demo balances, faults, and history reset", "info");
   };
@@ -240,10 +285,9 @@ function AppShell({
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
-    if (mode === "live") {
-        setActiveTransfer(null);
-      setPendingTxId(null);
-    }
+    setActiveTransfer(null);
+    setPendingTxId(null);
+    bumpScope();
     queryClient.invalidateQueries();
     const sessionNote =
       persisted === false ? " (this session only; browser storage unavailable)" : "";
@@ -259,6 +303,9 @@ function AppShell({
     clearStoredOperatorToken();
     setOperatorToken("");
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
+    setActiveTransfer(null);
+    setPendingTxId(null);
+    bumpScope();
     queryClient.invalidateQueries();
     showToast("Cleared session operator token", "info");
   };
@@ -273,6 +320,7 @@ function AppShell({
     setActiveTransfer(null);
     setPendingTxId(null);
     setNetworkId("sandbox");
+    bumpScope();
     queryClient.clear();
     showToast("Disconnected Live API and cleared session token", "info");
   };
@@ -413,7 +461,12 @@ function AppShell({
                   id="active-network"
                   name="networkId"
                   value={networkId}
-                  onChange={(e) => setNetworkId(e.target.value)}
+                  onChange={(e) => {
+                    setActiveTransfer(null);
+                    setPendingTxId(null);
+                    setNetworkId(e.target.value);
+                    bumpScope();
+                  }}
                   className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
                 >
                   {(networksQuery.data ?? []).map((n) => (
@@ -533,8 +586,9 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               activeTransfer={activeTransfer}
-              onTransferCreated={upsertTransfer}
+              onTransferCreated={upsertTransferInScope}
               onOpenLiveAuth={handleOpenLiveAuth}
+              scopeEpoch={scopeEpoch}
             />
           )}
           {tab === "traces" && (
@@ -542,8 +596,8 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               selected={activeTransfer}
-              onSelect={selectTransfer}
-              onUpdate={selectTransfer}
+              onSelect={selectTransferInScope}
+              onUpdate={selectTransferInScope}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />
@@ -556,7 +610,10 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               onSelectNetwork={(id) => {
+                setActiveTransfer(null);
+                setPendingTxId(null);
                 setNetworkId(id);
+                bumpScope();
                 showToast(`Switched active network to ${id}`, "info");
               }}
               onOpenLiveAuth={handleOpenLiveAuth}
@@ -584,6 +641,7 @@ function AppContent() {
   );
   const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(null);
   const [pendingTxId, setPendingTxId] = useState<string | null>(initialUrlState.txId ?? null);
+  const [scopeEpoch, setScopeEpoch] = useState(0);
 
   useEffect(() => {
     const nextSearch = buildCockpitSearch(
@@ -617,8 +675,9 @@ function AppContent() {
         }
         return nextState.mode;
       });
-        setActiveTransfer(null);
+      setActiveTransfer(null);
       setPendingTxId(nextState.txId ?? null);
+      setScopeEpoch((n) => n + 1);
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -641,6 +700,8 @@ function AppContent() {
         setActiveTransfer={setActiveTransfer}
         pendingTxId={pendingTxId}
         setPendingTxId={setPendingTxId}
+        scopeEpoch={scopeEpoch}
+        setScopeEpoch={setScopeEpoch}
       />
     </FinSimApiProvider>
   );
