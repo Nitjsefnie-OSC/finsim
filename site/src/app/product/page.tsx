@@ -228,12 +228,23 @@ export default function ProductPage() {
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-medium">
-                    Paginated transfer history (GET /api/v1/transfers, Flyway V12, &amp; Cockpit Traces pagination)
+                    Paginated transfer history (GET /api/v1/transfers, Flyway V12, finsim transfers CLI, &amp; Cockpit Traces pagination)
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
                   <td className="py-3.5">
                     <Link href="/roadmap" className="text-[var(--accent)] hover:underline">
                       ADR 0008 / Roadmap
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-3.5 pr-4 font-medium">
+                    Database-enforced invariants &amp; durable recovery (journal/ATM commit invariants in V14, capture settlement ownership in V15, interrupted run tracking in V16)
+                  </td>
+                  <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
+                  <td className="py-3.5">
+                    <Link href="/docs/architecture" className="text-[var(--accent)] hover:underline">
+                      Architecture Docs
                     </Link>
                   </td>
                 </tr>
