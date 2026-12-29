@@ -404,7 +404,7 @@ flowchart TD
 5. For a definitive business refusal such as insufficient capacity, commit only the scoped refusal receipt. Store the original response including capacity at the time of refusal. Never create a refund, claim, binding, work item or event for that refusal.
 6. Otherwise create the claim, refund, original financial binding, durable work, command association and logical event in one transaction. Return after commit.
 
-An identical delayed retry of a definitive refusal remains refused, even if the capacity later increases. A new explicit key can request a fresh evaluation if the reference was never admitted. If a later command has admitted it, §7 recovers or conflicts with that refund. An old refusal receipt remains historical. Never persist malformed input, unauthorized access, temporary lifecycle denial, a transient infrastructure failure or an unknown commit as a definitive capacity refusal.
+An identical delayed retry of a definitive refusal remains refused, even if capacity later increases or a later command admits the same business reference — step 2 (command receipt) must run before step 3 (business-reference lookup). A new explicit key can request a fresh evaluation if the reference was never admitted; if a later command has admitted it, §7 recovers or conflicts with that refund. An old refusal receipt remains historical. Never persist malformed input, unauthorized access, temporary lifecycle denial, a transient infrastructure failure or an unknown commit as a definitive capacity refusal.
 
 Apply ADR 0012 lock ordering for the subset needed. Acquire the lifecycle permit first, then scoped command coordination, intent and attempt, collection, claim or case and its refund, operation binding, work, and stream coordination last. Sort multiple rows of each kind by stable ID. All claim writers, including dispute and repair paths, must participate. Never escalate a work-only lease transaction to an aggregate lock.
 
@@ -1063,7 +1063,7 @@ These 100 proposed ADR checks supplement the published matrix. They are unexecut
 | RF-021 | Concurrent incompatible requests preserve the winning binding |
 | RF-022 | Existing refund remains recoverable at zero capacity |
 | RF-023 | Terminal rejection cannot execute again under the same reference |
-| RF-024 | Replay definitive capacity refusal after release, then verify deliberate fresh-key evaluation |
+| RF-024 | Replay definitive capacity refusal after release, then admit the same business reference under a fresh key (`K2`) and replay the original refused key (`K1`): in example D, `K1` received `409` with USD 10 available; after `A` definitively fails and releases, `K2` admits `B` for USD 20 (leaving USD 15); replaying `K1` still returns the original `409` receipt with USD 10 while a fresh key `K3` for the equivalent reference recovers `K2`'s refund. Assert one `B` reservation, one work item and no second admission event |
 
 ### Capacity and contention
 
