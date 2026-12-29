@@ -600,6 +600,8 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               onSelectNetwork={(id) => {
+                setActiveTransfer(null);
+                setPendingTxId(null);
                 setNetworkId(id);
                 bumpScope();
                 showToast(`Switched active network to ${id}`, "info");
