@@ -52,7 +52,11 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 
 ---
 
-## 5. Architecture Decision Records (Accepted)
+<a id="5-architecture-decision-records-accepted"></a>
+
+## 5. Architecture Decision Records
+
+### Accepted ADRs
 
 | ADR | Title |
 |---|---|
@@ -66,7 +70,10 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [adr/0007-registry-lifecycle-api.md](adr/0007-registry-lifecycle-api.md) | Registry lifecycle API |
 | [adr/0008-paginated-transfer-history-api.md](adr/0008-paginated-transfer-history-api.md) | Paginated transfer history API |
 
-Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
+### Proposed ADRs under public review
+
+These proposals require at least seven days for public comment before approval.
+
 - [ADR 0009 (#341)](https://github.com/mhnuk2007/finsim/pull/341) — optional account inquiry
 - [ADR 0010 (#459)](https://github.com/mhnuk2007/finsim/pull/459) — durable financial operation identity and recovery
 - [ADR 0011 (#460)](https://github.com/mhnuk2007/finsim/pull/460) — merchant payment intent and attempt lifecycle
@@ -76,6 +83,7 @@ Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
 - [ADR 0015 (#470)](https://github.com/mhnuk2007/finsim/pull/470) — refund and return capacity
 - [ADR 0016 (#471)](https://github.com/mhnuk2007/finsim/pull/471) — statements and reconciliation
 - [ADR 0017 (#472)](https://github.com/mhnuk2007/finsim/pull/472) — disputes, chargebacks and adjustments
+- [ADR 0018](adr/0018-recorded-scenario-replay-and-compatibility.md) — recorded scenario replay, determinism and compatibility
 
 ---
 
