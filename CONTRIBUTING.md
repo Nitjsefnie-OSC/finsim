@@ -91,7 +91,7 @@ Run `bash scripts/payment-load.sh smoke` for the opt-in transfer, recovery and c
 
 For an endpoint change, update the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and [API catalogue](docs/api-catalogue.md) together. Mark proposed routes separately. For a new feature, identify which of HTTP, CLI, Cockpit Live and Demo actually support it in the [roadmap](site/src/app/roadmap/page.tsx). Keep Demo, sample bank and offline opening balances distinct in the [quickstart](docs/quickstart.md).
 
-Follow the [site verification steps](site/README.md#verification) to build the static export and run `python scripts/check-docs.py`. Include the checks you ran in the PR. For known differences between modes, link the relevant [Milestone 2 issue](https://github.com/mhnuk2007/finsim/issues/300) from [known limitations](docs/known-limitations.md).
+Whenever you add a new document or ADR under `docs/`, add it to [docs/README.md](docs/README.md) in the same PR (enforced by `scripts/check-docs.py`). Follow the [site verification steps](site/README.md#verification) to build the static export and run `python scripts/check-docs.py`. Include the checks you ran in the PR. For known differences between modes, link the relevant [Milestone 2 issue](https://github.com/mhnuk2007/finsim/issues/300) from [known limitations](docs/known-limitations.md).
 
 ### Optional pre-commit hook
 
