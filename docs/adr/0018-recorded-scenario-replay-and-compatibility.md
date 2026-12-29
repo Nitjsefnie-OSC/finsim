@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-29
 - **Deciders:** @mhnuk2007 and eligible maintainers under [governance](../../GOVERNANCE.md)
-- **Comment period ends:** Seven full days after this pull request opens. The PR records the exact UTC window.
+- **Comment period ends:** 2027-01-05 18:25:50 UTC, seven full days after [PR #489](https://github.com/mhnuk2007/finsim/pull/489) opened on 2026-12-29 at 18:25:50 UTC.
 - **Reviewed baseline:** [04e1737](https://github.com/mhnuk2007/finsim/tree/04e17379d7cc3c0aa1eb0cc49fa5e5f86693ad5a)
 - **Delivery gate:** M3E / T6, with observation requirements identified during M3A–D
 - **Traceability:** FR-22–24, FC-023, NFR-01–07 and NFR-09
