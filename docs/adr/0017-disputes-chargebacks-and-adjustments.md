@@ -370,7 +370,7 @@ Database sequence allocation alone cannot establish committed order. Serialize a
 
 Do not acquire a virtual clock lock while holding commerce database locks. Never perform remote financial execution in a clock callback. Callbacks may signal work. Durable deadlines and ordered commands support recovery independently of callbacks.
 
-A timer carries `disputeId`, `deadlineId`, `deadlineType`, `dueAt`, `ruleVersion`, `originalSimulationRunId`, `generation` and `scheduleRevision`. Record an obsolete outcome for a superseded or satisfied deadline. Repeated consumption cannot produce a second decision. A contest changes the applicable expiry action without resetting the due instant.
+A timer carries `disputeId`, `deadlineId`, `deadlineType`, `dueAt`, `ruleVersion`, `originalSimulationRunId`, `generation` and `scheduleRevision`. Record an obsolete outcome for a superseded or satisfied deadline. Repeated consumption cannot produce a second decision. A contest changes the applicable expiry action without resetting the due instant. Committing `RESPONDED` must also durably preserve the due action at `D` — either by deriving the expiry action from the current stage or by atomically replacing the timer row in the same transaction — so discarding the obsolete response callback can never leave the case reserved indefinitely (exercised by `DS-046–052`).
 
 ### 14. Model merchant response and representment explicitly
 
@@ -1168,7 +1168,7 @@ These proposed local DS checks supplement the [financial correctness matrix](../
 | DS-047 | Preserve an earlier admitted action during delayed processing |
 | DS-048 | Ignore a superseded deadline callback |
 | DS-049 | Process a repeated timeout once |
-| DS-050 | Recover an overdue timer after genuine worker termination |
+| DS-050 | Recover an overdue timer after genuine worker termination, including timely contest-only recovery: admit `CONTEST` one tick before `D`, pause processing until the response timer is due, apply the contest and restart the worker before it handles expiry with no representment arriving; verify exactly one `REPRESENTMENT_EXPIRED` award for the original deadline, one adjustment binding and no effect from redelivering the old response callback |
 | DS-051 | Verify default award following an unanswered claim |
 | DS-052 | Verify default award following incomplete representment |
 | DS-053 | Preserve a contested case awaiting arbitration |
