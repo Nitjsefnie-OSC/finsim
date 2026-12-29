@@ -79,6 +79,11 @@ export function WorkbenchView({
       scopeVersionRef.current += 1;
     }
   }, [viewScope]);
+  useLayoutEffect(() => {
+    return () => {
+      scopeVersionRef.current += 1;
+    };
+  }, []);
   const captureScope = () => {
     const version = scopeVersionRef.current;
     return () => scopeVersionRef.current === version;
@@ -167,11 +172,11 @@ export function WorkbenchView({
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
   };
 
-  const clearAllFaults = async () => {
+  const clearAllFaults = async (faultsQueryKey: readonly [string, ConnectionMode, string]) => {
     const current = faultsQuery.data ?? [];
     if (current.length > 0) {
       await api.clearFaults();
-      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
+      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
     }
   };
 
@@ -298,11 +303,13 @@ export function WorkbenchView({
 
   const quickToggleTimeout = async (institutionId: string) => {
     const isSameScope = captureScope();
+    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
     const existing = findTimeoutFaultForTarget(faultsQuery.data ?? [], institutionId);
     try {
       if (existing?.faultId) {
         await api.deleteFault(existing.faultId);
+        queryClient.invalidateQueries({ queryKey: faultsQueryKey });
         if (!isSameScope()) return;
         showToast(`Cleared fault on ${institutionId}`, "info");
       } else {
@@ -312,10 +319,10 @@ export function WorkbenchView({
           times: 1,
           probability: 1.0,
         });
+        queryClient.invalidateQueries({ queryKey: faultsQueryKey });
         if (!isSameScope()) return;
         showToast(`Injected 1x TIMEOUT fault on ${institutionId}`, "warning");
       }
-      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     } catch (err) {
       if (!isSameScope()) return;
       handleMutationError(err, "Failed to update fault rule");
@@ -324,9 +331,10 @@ export function WorkbenchView({
 
   const runHappyPathPreset = async () => {
     const isSameScope = captureScope();
+    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
     try {
-      await clearAllFaults();
+      await clearAllFaults(faultsQueryKey);
       if (!isSameScope()) return;
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -360,9 +368,10 @@ export function WorkbenchView({
 
   const runTimeoutPreset = async () => {
     const isSameScope = captureScope();
+    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
     try {
-      await clearAllFaults();
+      await clearAllFaults(faultsQueryKey);
       if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
@@ -370,8 +379,8 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
+      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
       if (!isSameScope()) return;
-      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -412,9 +421,10 @@ export function WorkbenchView({
 
   const runDuplicateDeliveryPreset = async () => {
     const isSameScope = captureScope();
+    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
     try {
-      await clearAllFaults();
+      await clearAllFaults(faultsQueryKey);
       if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
@@ -422,8 +432,8 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
+      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
       if (!isSameScope()) return;
-      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -460,9 +470,10 @@ export function WorkbenchView({
 
   const runLostAckAfterProcessingPreset = async () => {
     const isSameScope = captureScope();
+    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
     try {
-      await clearAllFaults();
+      await clearAllFaults(faultsQueryKey);
       if (!isSameScope()) return;
       await api.addFault({
         target: "bank-b",
@@ -472,8 +483,8 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
+      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
       if (!isSameScope()) return;
-      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");

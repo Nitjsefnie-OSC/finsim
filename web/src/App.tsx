@@ -174,6 +174,7 @@ function AppShell({
     retry: false,
   });
 
+  const isNetworkValidationPending = networksQuery.isPending;
   const networks = networksQuery.data;
   const isRequestedNetworkInvalid = Boolean(
     networks && networks.length > 0 && !networks.some((n) => n.id === networkId),
@@ -229,7 +230,7 @@ function AppShell({
   };
 
   useEffect(() => {
-    if (!pendingTxId || isRequestedNetworkInvalid) return;
+    if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
       const fetched = deepLinkedTransferQuery.data;
       setActiveTransfer(fetched);
@@ -245,6 +246,7 @@ function AppShell({
     deepLinkedTransferQuery.isError,
     mode,
     apiBaseUrl,
+    isNetworkValidationPending,
     isRequestedNetworkInvalid,
     setActiveTransfer,
     setPendingTxId,

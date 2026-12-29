@@ -306,4 +306,42 @@ describe("WorkbenchView workflows", () => {
     expect(screen.getByRole("button", { name: "Test 409 Conflict" })).toBeDisabled();
     expect(onTransferCreated).not.toHaveBeenCalled();
   });
+
+  it("invalidates the originating fault cache when Timeout preset addFault resolves after a network switch", async () => {
+    const user = userEvent.setup();
+    let resolveFault!: (rule: { faultId: string }) => void;
+    api.addFault.mockReturnValue(
+      new Promise<{ faultId: string }>((resolve) => {
+        resolveFault = resolve;
+      }),
+    );
+    let switchNetwork!: (id: string) => void;
+    function SwitchHarness() {
+      const [net, setNet] = useState("sandbox");
+      switchNetwork = setNet;
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={null}
+          onTransferCreated={vi.fn()}
+        />
+      );
+    }
+    const { queryClient } = renderWithProviders(<SwitchHarness />);
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
+
+    act(() => switchNetwork("other"));
+    invalidateSpy.mockClear();
+
+    await act(async () => {
+      resolveFault({ faultId: "fault-created" });
+    });
+
+    expect(api.createTransfer).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["faults", "live", ""] });
+  });
 });
