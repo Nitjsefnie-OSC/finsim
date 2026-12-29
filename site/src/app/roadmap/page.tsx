@@ -128,7 +128,7 @@ const INTERFACES = [
   ["Card holds and capture", "—", "Yes", "—", "Planned", 213],
   ["ATM withdrawals", "—", "Yes", "—", "Planned", 179],
   ["Network administration", "Partial", "Guarded", "Local", "Partial", 212],
-  ["Transfer history", "Yes", "Yes", "Local", "Traces tab", "/quickstart"],
+  ["Transfer history", "Yes", "Yes", "Local", "Traces tab", `${REPO_BLOB}/docs/quickstart.md#listing-transfer-history`],
 ] as const;
 
 const ACCEPTED_DESIGNS = [

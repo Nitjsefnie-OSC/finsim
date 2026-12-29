@@ -246,7 +246,7 @@ Set-Alias finsim "$PWD\finsim-cli\build\install\finsim\bin\finsim.bat"
 finsim --version
 ```
 
-Continue to [offline replay](#offline-replay) or [local recovery](#local-recovery). Registry commands below require a running API. Guarded deployments may refuse mutations. Operator-token support in the CLI is [pending](https://github.com/mhnuk2007/finsim/issues/280).
+Continue to [offline replay](#offline-replay) or [local recovery](#local-recovery). Registry commands below require a running API. Guarded deployments may refuse mutations; pass `--admin-token <token>` or set `FINSIM_ADMIN_TOKEN` when an operator token is required ([#280](https://github.com/mhnuk2007/finsim/issues/280) / [#388](https://github.com/mhnuk2007/finsim/pull/388)).
 
 ### List Seeded Institutions and Networks
 
