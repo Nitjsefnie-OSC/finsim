@@ -188,6 +188,25 @@ function AppShell({
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
   };
 
+  // Async results reach the shell through callbacks created by the render that started the
+  // request. Apply them only if mode, origin and network still match that render.
+  const scopeKey = `${mode}\u0000${apiBaseUrl}\u0000${networkId}`;
+  const scopeKeyRef = useRef(scopeKey);
+  useEffect(() => {
+    scopeKeyRef.current = scopeKey;
+  }, [scopeKey]);
+  const isCurrentScope = () => scopeKeyRef.current === scopeKey;
+  const upsertTransferInScope = (tx: TransferResponse) => {
+    if (!isCurrentScope()) {
+      queryClient.invalidateQueries({ queryKey: ["transfers"] });
+      return;
+    }
+    upsertTransfer(tx);
+  };
+  const selectTransferInScope = (tx: TransferResponse) => {
+    if (isCurrentScope()) selectTransfer(tx);
+  };
+
   useEffect(() => {
     if (!pendingTxId) return;
     if (deepLinkedTransferQuery.data) {
@@ -240,10 +259,8 @@ function AppShell({
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
-    if (mode === "live") {
-        setActiveTransfer(null);
-      setPendingTxId(null);
-    }
+    setActiveTransfer(null);
+    setPendingTxId(null);
     queryClient.invalidateQueries();
     const sessionNote =
       persisted === false ? " (this session only; browser storage unavailable)" : "";
@@ -413,7 +430,11 @@ function AppShell({
                   id="active-network"
                   name="networkId"
                   value={networkId}
-                  onChange={(e) => setNetworkId(e.target.value)}
+                  onChange={(e) => {
+                    setActiveTransfer(null);
+                    setPendingTxId(null);
+                    setNetworkId(e.target.value);
+                  }}
                   className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
                 >
                   {(networksQuery.data ?? []).map((n) => (
@@ -533,7 +554,7 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               activeTransfer={activeTransfer}
-              onTransferCreated={upsertTransfer}
+              onTransferCreated={upsertTransferInScope}
               onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
@@ -542,8 +563,8 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               selected={activeTransfer}
-              onSelect={selectTransfer}
-              onUpdate={selectTransfer}
+              onSelect={selectTransferInScope}
+              onUpdate={selectTransferInScope}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />

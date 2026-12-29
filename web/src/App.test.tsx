@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferResponse } from "@/api/types";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { App } from "./App";
 
-const { api } = vi.hoisted(() => ({
+const { api, workbench } = vi.hoisted(() => ({
   api: { listNetworks: vi.fn(), checkHealth: vi.fn(), getTransfer: vi.fn() },
+  workbench: {
+    onTransferCreated: null as null | ((tx: TransferResponse) => void),
+  },
 }));
 
 vi.mock("@/api/client", () => ({
@@ -20,11 +23,23 @@ vi.mock("@/api/client", () => ({
 }));
 
 vi.mock("@/features/workbench/WorkbenchView", () => ({
-  WorkbenchView: ({ mode, activeTransfer }: { mode: string; activeTransfer: TransferResponse | null }) => (
-    <div data-testid="workbench-state" data-mode={mode}>
-      {activeTransfer?.transactionId ?? "no-active-transfer"}
-    </div>
-  ),
+  WorkbenchView: ({
+    mode,
+    activeTransfer,
+    onTransferCreated,
+  }: {
+    mode: string;
+    activeTransfer: TransferResponse | null;
+    onTransferCreated: (tx: TransferResponse) => void;
+  }) => {
+    // Keep the callback from the latest render so tests can deliver a result as an in-flight send would.
+    workbench.onTransferCreated = onTransferCreated;
+    return (
+      <div data-testid="workbench-state" data-mode={mode}>
+        {activeTransfer?.transactionId ?? "no-active-transfer"}
+      </div>
+    );
+  },
 }));
 vi.mock("@/features/traces/TracesView", () => ({
   TracesView: ({ selected }: { selected: TransferResponse | null }) => (
@@ -196,6 +211,60 @@ describe("App shell", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
 
     expect(await screen.findByText("Fault view")).toBeInTheDocument();
+  });
+
+  it("clears the selected transfer and its ?tx= link when the network changes", async () => {
+    const user = userEvent.setup();
+    api.listNetworks.mockResolvedValue([
+      { id: "sandbox", currencies: ["USD"], members: ["bank-a", "bank-b"], createdAt: "2026-01-01T00:00:00Z", provenance: "SYNTHETIC" },
+      { id: "other", currencies: ["USD"], members: ["bank-c", "bank-d"], createdAt: "2026-01-01T00:00:00Z", provenance: "SYNTHETIC" },
+    ]);
+    window.history.replaceState({}, "", `/?tab=workbench&mode=live&network=sandbox&tx=${savedTransfer.transactionId}`);
+
+    renderWithProviders(<App />);
+
+    expect(await screen.findByText(savedTransfer.transactionId)).toBeInTheDocument();
+
+    await user.selectOptions(await screen.findByRole("combobox", { name: /network/i }), "other");
+
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get("network")).toBe("other");
+      expect(params.get("tx")).toBeNull();
+    });
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+  });
+
+  it("drops a late transfer result that started before a network or mode change", async () => {
+    const user = userEvent.setup();
+    api.listNetworks.mockResolvedValue([
+      { id: "sandbox", currencies: ["USD"], members: ["bank-a", "bank-b"], createdAt: "2026-01-01T00:00:00Z", provenance: "SYNTHETIC" },
+      { id: "other", currencies: ["USD"], members: ["bank-c", "bank-d"], createdAt: "2026-01-01T00:00:00Z", provenance: "SYNTHETIC" },
+    ]);
+    window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=sandbox");
+
+    renderWithProviders(<App />);
+
+    const network = await screen.findByRole("combobox", { name: /network/i });
+    const sentOnSandbox = workbench.onTransferCreated!;
+
+    await user.selectOptions(network, "other");
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("network")).toBe("other");
+    });
+    act(() => sentOnSandbox({ ...savedTransfer, transactionId: "tx-late-sandbox" }));
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+    expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
+
+    // A result that starts in the current scope is still applied.
+    const sentOnOther = workbench.onTransferCreated!;
+    act(() => sentOnOther({ ...savedTransfer, transactionId: "tx-current-other" }));
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("tx-current-other");
+
+    // Switching mode drops results that started under the previous mode and network.
+    await user.click(screen.getByRole("button", { name: "Demo Mode" }));
+    act(() => sentOnOther({ ...savedTransfer, transactionId: "tx-late-live" }));
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
   });
 
   it("renders a single semantic h1, Docs/Home links, theme aria-label, and accurate robots meta", async () => {
