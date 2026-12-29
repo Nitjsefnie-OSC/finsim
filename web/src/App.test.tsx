@@ -267,6 +267,18 @@ describe("App shell", () => {
     expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
   });
 
+  it("drops a late transfer result that started before a Demo reset in the same scope", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?tab=workbench&mode=demo&network=sandbox");
+
+    renderWithProviders(<App />);
+
+    const sentBeforeReset = workbench.onTransferCreated!;
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    act(() => sentBeforeReset({ ...savedTransfer, transactionId: "tx-late-before-reset" }));
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+  });
+
   it("renders a single semantic h1, Docs/Home links, theme aria-label, and accurate robots meta", async () => {
     renderWithProviders(<App />);
 
