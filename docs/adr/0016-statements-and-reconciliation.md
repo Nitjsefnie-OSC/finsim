@@ -349,7 +349,7 @@ No import, match, review or event can post money, submit a transfer, resolve `UN
 
 Apply ADR 0015 §20 to trusted evidence of an unmanaged return, possible duplicate economic effect, incompatible amount or currency, corrected posting or other unsafe entitlement. Serialize a separate protective admission block with the collection and publish it atomically with the discrepancy. Preserve posted and reserved quantities. Withhold authoritative available capacity while protection applies.
 
-For required return checks, establish a pending admission fence at import under the same coordination used by claim admission. Check it again before admitting any new claim. Retain it on interruption, missing evidence or failed comparison. Clear a pending-only check on proven safe completion when no other restriction applies. A substantive block requires a separately approved entitlement rule to restore automatic admission. A review alone cannot clear it.
+For required return checks, record a pending admission fence **owned by each import** under the same coordination lock used by claim admission (never a single collection-level boolean). Check for any active pending check or substantive block before admitting a new claim. Retain an import's fence on interruption, missing evidence or failed comparison. On proven safe completion, clear only that import's pending check under the admission lock; reopen admission only when no other pending check or substantive block remains. A substantive block requires a separately approved entitlement rule to restore automatic admission. A review alone cannot clear it.
 
 Restrict the block to implicated collections where proven. If attribution is uncertain, pause unsafe admissions in the smallest safely bounded owner scope and investigate. Never assign a guessed collection. A repeated export row alone does not prove excess value. Serialize admission and protection so the winner is observable. Do not recall an already committed effect. Continue safe observation and recovery of existing obligations.
 
@@ -780,7 +780,7 @@ These local `SR` identifiers describe proposed checks. They allocate no new matr
 | SR-081 | Prevent a review from resolving UNKNOWN |
 | SR-082 | Block unsafe admission for a credible unmanaged return |
 | SR-083 | Serialize concurrent protection and claim admission |
-| SR-084 | Retain pending protection after interrupted verification |
+| SR-084 | Retain pending protection after interrupted verification, including overlapping required imports `A` and `B` on the same collection: pause `A` after `TX-A`, let `B` publish a clean `TX-C`, and verify new refund/dispute admission stays blocked with posted and reserved amounts unchanged; resuming `A` clean lifts the last pending restriction, whereas an unmanaged return leaves a substantive block even if `B`'s completion is retried (tracking pending-check ownership per import under the admission lock) |
 | SR-085 | Bound uncertain attribution without guessing the collection |
 | SR-086 | Preserve existing recovery while new admissions are blocked |
 | SR-087 | Never release substantive protection through case closure |
