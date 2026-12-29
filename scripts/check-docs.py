@@ -204,7 +204,8 @@ def _extract_anchors(markdown_text):
             continue
         if in_fence is not None:
             continue
-        for match in _HTML_ANCHOR_RE.finditer(line):
+        line_no_code = _INLINE_CODE_RE.sub("", line)
+        for match in _HTML_ANCHOR_RE.finditer(line_no_code):
             anchors.add(match.group(1))
         heading = _HEADING_RE.match(line)
         if heading:
@@ -396,18 +397,25 @@ def check_docs_and_adr_indexes(root=ROOT):
     if not index_path.exists():
         raise ValueError("Missing centralized documentation index docs/README.md")
     index_text = index_path.read_text(encoding="utf-8")
+    docs_root = (root / "docs").resolve()
+    index_resolved = index_path.resolve()
     linked = set()
     for _, target in _iter_markdown_links(index_text):
         if target.startswith(("http://", "https://", "mailto:")):
             continue
         rel = unquote(urlsplit(target).path)
-        if rel:
-            linked.add(rel)
+        if not rel:
+            continue
+        resolved = (index_path.parent / rel).resolve()
+        try:
+            linked.add(resolved.relative_to(docs_root).as_posix())
+        except ValueError:
+            continue
 
     all_docs = {
-        p.relative_to(root / "docs").as_posix()
-        for p in (root / "docs").rglob("*.md")
-        if p.name != "README.md"
+        p.resolve().relative_to(docs_root).as_posix()
+        for p in docs_root.rglob("*.md")
+        if p.resolve() != index_resolved
     }
     unindexed = sorted(all_docs - linked)
     if unindexed:

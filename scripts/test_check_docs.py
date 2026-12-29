@@ -168,5 +168,36 @@ class CheckDocsTests(unittest.TestCase):
                 check_docs.check_markdown_links(root)
 
 
+    def test_relative_dot_slash_index_link_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_valid_repo(root)
+            readme = (root / "docs/README.md").read_text(encoding="utf-8")
+            _write(root, "docs/README.md", readme.replace("(database.md)", "(./database.md)"))
+            with redirect_stdout(io.StringIO()):
+                check_docs.check_docs_and_adr_indexes(root)
+
+    def test_nested_readme_requires_index_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_valid_repo(root)
+            _write(root, "docs/testing/README.md", "# Testing overview\n")
+            with self.assertRaisesRegex(ValueError, "testing/README.md"):
+                check_docs.check_docs_and_adr_indexes(root)
+
+    def test_inline_code_html_anchor_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_valid_repo(root)
+            _write(
+                root,
+                "docs/spaced doc.md",
+                "# Spaced\n\nExample: `<a name=\"fake\"></a>`\n\n<a id=\"custom\"></a>\n",
+            )
+            _write(root, "README.md", "# Root\n\n[Bad](docs/spaced%20doc.md#fake)\n")
+            with self.assertRaisesRegex(ValueError, "missing anchor #fake"):
+                check_docs.check_markdown_links(root)
+
+
 if __name__ == "__main__":
     unittest.main()
