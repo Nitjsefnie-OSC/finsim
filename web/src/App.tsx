@@ -205,6 +205,25 @@ function AppShell({
     setPendingTxId(null);
   };
 
+  // A link or a lookup can name a payment of another network. It opens in its own network, so that its
+  // graph, its directory and Resolve never stand under a network it does not belong to.
+  const openTransfer = (tx: TransferResponse) => {
+    if (tx.networkId !== networkId) {
+      if (networks && networks.length > 0 && !networks.some((n) => n.id === tx.networkId)) {
+        setPendingTxId(null);
+        showToast(
+          `${tx.transactionId} belongs to network ${tx.networkId}, which is not available here.`,
+          "warning",
+        );
+        return;
+      }
+      setNetworkId(tx.networkId);
+      setScopeEpoch((n) => n + 1);
+      showToast(`${tx.transactionId} belongs to network ${tx.networkId}. Switched to it.`, "info");
+    }
+    selectTransfer(tx);
+  };
+
   const upsertTransfer = (tx: TransferResponse) => {
     selectTransfer(tx);
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
@@ -228,17 +247,14 @@ function AppShell({
     }
     upsertTransfer(tx);
   };
-  const selectTransferInScope = (tx: TransferResponse) => {
-    if (isCurrentScope()) selectTransfer(tx);
+  const openTransferInScope = (tx: TransferResponse) => {
+    if (isCurrentScope()) openTransfer(tx);
   };
 
   useEffect(() => {
     if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
-      const fetched = deepLinkedTransferQuery.data;
-      setActiveTransfer(fetched);
-      setPendingTxId(null);
-
+      openTransfer(deepLinkedTransferQuery.data);
     } else if (deepLinkedTransferQuery.isError) {
       showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
       setPendingTxId(null);
@@ -619,8 +635,8 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               selected={activeTransfer}
-              onSelect={selectTransferInScope}
-              onUpdate={selectTransferInScope}
+              onSelect={openTransferInScope}
+              onUpdate={openTransferInScope}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />
