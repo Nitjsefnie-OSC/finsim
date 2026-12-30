@@ -82,6 +82,25 @@ describe("Demo reset (#354)", () => {
     expect(screen.queryByText(/DEMO_RESET/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["the switch to Live API", () => button("Live API").click()],
+    ["the unmount", () => cleanup()],
+  ])("does nothing after %s in the same task", async (_what, leave) => {
+    fireEvent.click(button("Send Transfer"));
+    await wait(1_000);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+
+    await act(async () => {
+      button("Reset").click();
+      leave();
+    });
+    await wait(1_000);
+
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+    expect(screen.queryByText(RESET_TOAST)).not.toBeInTheDocument();
+  });
+
   it("asks before it removes a payment, and keeps it when the answer is no", async () => {
     fireEvent.click(button("Send Transfer"));
     await wait(1_000);

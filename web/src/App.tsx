@@ -267,6 +267,10 @@ function AppShell({
     showToast(`Switched to ${nextMode === "live" ? "Live API" : "Demo"} mode`, "info");
   };
 
+  // A reset still waiting for its task ends with the Demo view: the callback changes the shell.
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(resetTimerRef.current), [mode]);
+
   const handleResetDemo = () => {
     if (
       hasDemoChanges() &&
@@ -278,7 +282,8 @@ function AppShell({
     }
     // A mutation reaches the Demo adapter some microtasks after its click. Resetting in a new task
     // lets a change clicked just before Reset be queued first, so that the reset drops it.
-    setTimeout(() => {
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
       resetDemoEngine();
       // The views must be in the new scope before a dropped change reports its error.
       flushSync(() => {
