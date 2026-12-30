@@ -9,8 +9,10 @@ export interface LegEvidence {
   reasonCode: string | null;
   /** What the last call said. */
   last: LegReply;
-  /** Whether FinSim sent the leg again after the transfer became UNKNOWN. */
-  resent: boolean;
+  /** Whether FinSim sent the leg before the transfer became UNKNOWN. */
+  sentBefore: boolean;
+  /** Whether FinSim sent it after that, so in a resolution. */
+  sentAfter: boolean;
 }
 
 export type LegName = "debit" | "credit" | "reversal";
@@ -60,7 +62,8 @@ export function readEvidence(transactionId: string, events: TraceEventDto[]): Tr
       known: settled ? before.known : last,
       reasonCode: settled ? before.reasonCode : typeof reasonCode === "string" ? reasonCode : null,
       last,
-      resent: (before?.resent ?? false) || (before !== undefined && unknown && !call.query),
+      sentBefore: (before?.sentBefore ?? false) || (!unknown && !call.query),
+      sentAfter: (before?.sentAfter ?? false) || (unknown && !call.query),
     };
   }
   return evidence;
@@ -139,9 +142,9 @@ export function explainResolution(transfer: TransferResponse, evidence: Transfer
   const because = (leg: LegEvidence) => (leg.reasonCode ? ` (${leg.reasonCode})` : "");
 
   if (transfer.state === "COMPLETED" && credit?.known === "COMPLETED") {
-    return credit.resent
+    return credit.sentAfter
       ? {
-          summary: `${destination} had no credit, so FinSim sent it again with its first key.`,
+          summary: `${destination} had no credit, so FinSim sent it${credit.sentBefore ? " again with its first key" : ""}.`,
           detail: `${source} confirmed the debit, and ${destination} then confirmed the credit.`,
           anchor: "missing-credit",
         }
