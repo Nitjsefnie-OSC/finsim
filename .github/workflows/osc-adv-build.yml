@@ -21,6 +21,10 @@ on:
         description: 'Git branch, tag, or 40-character commit SHA to validate'
         required: true
         type: string
+      gradle:
+        description: 'Gradle arguments'
+        default: build
+        type: string
 
 permissions:
   contents: read
@@ -51,7 +55,12 @@ jobs:
     - name: Check formatting
       run: ./gradlew spotlessCheck
     - name: Build and test
-      run: ./gradlew build
+      run: ./gradlew $GRADLE_ARGS
+      env:
+        GRADLE_ARGS: ${{ inputs.gradle }}
+    - name: Captured responses
+      if: always()
+      run: if [ -f finsim-api/build/api-responses.json ]; then echo BEGIN64; base64 -w 2000 finsim-api/build/api-responses.json; echo END64; fi
     - name: DCO sign-off check
       if: github.event_name == 'pull_request'
       run: |
