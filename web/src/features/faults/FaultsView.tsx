@@ -21,13 +21,13 @@ const FAULT_STAGE_OPTIONS: { value: FaultStage; label: string }[] = [
 ];
 
 /**
- * An empty seed means "no seed". Any other text must parse to a safe integer,
- * otherwise Number() silently rounds it (e.g. 9007199254740993 -> 9007199254740992).
+ * An empty seed means "no seed". Any other text must be digits, and a safe integer: Number() silently
+ * changes the rest (9007199254740993 -> 9007199254740992, 1.0000000000000001 -> 1).
  */
 function isSafeSeedInput(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
-  return Number.isSafeInteger(Number(trimmed));
+  return /^-?\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed));
 }
 
 interface FaultsViewProps {
@@ -243,7 +243,8 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
           <input
             id="fault-seed"
             name="seed"
-            type="number"
+            // A number input reports text such as "1-2" as empty, so the rule would get no seed.
+            type="text"
             placeholder="e.g. 42"
             value={seed}
             onChange={(e) => setSeed(e.target.value)}
@@ -273,7 +274,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
           onClick={() => {
             if (!isSafeSeedInput(seed)) {
               setErrorState({
-                message: `PRNG seed must be an integer within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would be rounded before it reaches the server.`,
+                message: `PRNG seed must be an integer in plain digits, within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would not reach the server as typed.`,
                 isAuthGuard: false,
               });
               return;

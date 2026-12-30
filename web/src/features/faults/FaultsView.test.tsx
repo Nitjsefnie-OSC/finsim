@@ -49,15 +49,41 @@ describe("FaultsView", () => {
     expect(api.deleteFault).toHaveBeenCalledWith("fault-new");
   });
 
-  it("rejects a seed outside the safe integer range before posting", async () => {
+  it.each([
+    ["9007199254740992", "one above the safe range"],
+    ["-9007199254740992", "one below the safe range"],
+    ["9007199254740993", "an integer that Number() rounds"],
+    ["1.0000000000000001", "a fraction that Number() rounds to 1"],
+    ["42.0", "a decimal point"],
+    ["1e3", "an exponent"],
+    ["1-2", "text that isn't a number, which a number input reports as empty"],
+  ])("rejects the seed %s before posting: %s", async (text) => {
     const user = userEvent.setup();
     renderWithProviders(<FaultsView mode="live" />);
 
-    await user.type(screen.getByLabelText(/PRNG Seed/), "9007199254740993");
+    await user.type(screen.getByLabelText(/PRNG Seed/), text);
     await user.click(screen.getByRole("button", { name: "Inject Fault Rule" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("safe range");
+    await waitFor(() => expect(screen.queryByRole("alert")).toHaveTextContent("safe range"));
+    expect(screen.getByRole("alert")).toHaveTextContent(`"${text}"`);
     expect(api.addFault).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["9007199254740991", 9007199254740991],
+    ["-9007199254740991", -9007199254740991],
+    ["0", 0],
+    ["  42 ", 42],
+    ["", undefined],
+  ])("posts the seed %j as it was typed", async (text, seed) => {
+    const user = userEvent.setup();
+    renderWithProviders(<FaultsView mode="live" />);
+
+    if (text) await user.type(screen.getByLabelText(/PRNG Seed/), text);
+    await user.click(screen.getByRole("button", { name: "Inject Fault Rule" }));
+
+    await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
+    expect(api.addFault.mock.calls[0]?.[0].seed).toBe(seed);
   });
 
   it("clears successfully when a single-use fault expires after the list was loaded", async () => {
