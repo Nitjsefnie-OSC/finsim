@@ -172,6 +172,8 @@ export function TraceWaterfall({
     };
   }, []);
 
+  // The Demo engine adds simulated latencies to the wall clock.
+  const simulated = mode === "demo";
   const events = trace?.events ?? [];
   const maxDuration = Math.max(1, ...events.map((e) => e.durationMs ?? 0));
 
@@ -386,10 +388,10 @@ export function TraceWaterfall({
             {hasVirtualClocks && (
               <span
                 className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium normal-case tracking-normal text-indigo-600 dark:text-indigo-300"
-                title="Events include both Wall Clock (at) and deterministic Virtual Clock (virtualAt) timestamps"
+                title={`Events include both ${simulated ? "simulated time" : "Wall Clock"} (at) and deterministic Virtual Clock (virtualAt) timestamps`}
               >
                 <Clock className="h-3 w-3" />
-                Two-Clocks (Wall + Virtual)
+                Two-Clocks ({simulated ? "Simulated" : "Wall"} + Virtual)
               </span>
             )}
             {expandableIndices.length > 0 && (
@@ -423,6 +425,7 @@ export function TraceWaterfall({
                   key={`${ev.at}-${idx}`}
                   event={ev}
                   elapsedMs={elapsedMs}
+                  simulated={simulated}
                   maxDuration={maxDuration}
                   expanded={expandedIndices.has(idx)}
                   onToggle={() => handleToggleRow(idx)}
@@ -470,12 +473,14 @@ export function formatTimeAdvancedLabel(event: TraceEventDto): string {
 function TraceRow({
   event,
   elapsedMs,
+  simulated,
   maxDuration,
   expanded,
   onToggle,
 }: {
   event: TraceEventDto;
   elapsedMs: number;
+  simulated: boolean;
   maxDuration: number;
   expanded: boolean;
   onToggle: () => void;
@@ -505,9 +510,9 @@ function TraceRow({
           </span>
           <span
             className="font-mono text-[9px] tabular-nums text-slate-600 dark:text-slate-400"
-            title={`Wall Clock: ${event.at}`}
+            title={`${simulated ? "Simulated time" : "Wall Clock"}: ${event.at}`}
           >
-            W {formatTimestamp(event.at)}
+            {simulated ? "S" : "W"} {formatTimestamp(event.at)}
           </span>
           {event.virtualAt && (
             <span
