@@ -166,7 +166,7 @@ export default function RoadmapPage() {
               href={`${REPO_BLOB}/docs/roadmap.md`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-[var(--accent)] hover:underline"
+              className="font-mono text-[var(--accent)] underline"
             >
               docs/roadmap.md
             </a>
@@ -317,7 +317,7 @@ export default function RoadmapPage() {
                 href={`${REPO_ISSUES}/300`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 Milestone 2 Master Tracker #300
               </a>
@@ -327,7 +327,7 @@ export default function RoadmapPage() {
                 href={`${REPO_BLOB}/docs/roadmap.md`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 docs/roadmap.md
               </a>

@@ -44,7 +44,7 @@ python -m playwright install chromium
 python scripts/check-docs-browser.py
 ```
 
-The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps at six widths in light and dark themes, and Quickstart navigation to a local Cockpit stub. A browser failure writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
+The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps at six widths in light and dark themes, and Quickstart navigation to a local Cockpit stub. It also measures the text contrast of every page with axe-core, which `npm ci` installs, in both themes, with links and buttons at rest, hovered, focused and pressed. A browser failure writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
 
 For a manual browser check, run `python -m http.server 8000 --directory site/out`. At `http://localhost:8000/` try all five recorder steps at 360 px and desktop widths. Copy the debit and credit JSON, compare the transaction IDs and distinct directions, then follow Quickstart. Verify that the Demo link selects the sandbox Workbench. Python only serves the static site, so use the deployed proxy or run the local Cockpit to open the simulator.
 

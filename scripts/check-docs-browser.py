@@ -230,6 +230,52 @@ def check_header_menu(page, origin):
         check_width(page)
 
 
+def low_contrast(page, state):
+    """Put every control into one state, then read the colours of the page."""
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+    root = cdp.send("DOM.getDocument")["root"]["nodeId"]
+    controls = cdp.send("DOM.querySelectorAll", {"nodeId": root, "selector": "a[href], button:enabled"})["nodeIds"]
+    if len(controls) < 5:
+        raise AssertionError(f"Only {len(controls)} controls to scan")
+    for node in controls:
+        cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": state})
+    found = page.evaluate(
+        """async () => {
+          const { violations } = await axe.run(document, { runOnly: ["color-contrast", "link-in-text-block"] });
+          return violations.flatMap(({ id, nodes }) => nodes.map(({ any, html }) =>
+            `${id} ${JSON.stringify(any.map(({ data }) => data))} ${html.slice(0, 260)}`));
+        }"""
+    )
+    cdp.detach()
+    return found
+
+
+def check_contrast(browser, origin):
+    out = ROOT / "site/out"
+    paths = sorted(file.relative_to(out).as_posix().removesuffix("index.html") for file in out.rglob("index.html"))
+    if len(paths) < 10:
+        raise AssertionError(f"Only {paths} to scan")
+    problems = []
+    for theme in ("light", "dark"):
+        page = browser.new_page(color_scheme=theme, reduced_motion="reduce")
+        for path in [*paths, "mobile menu"]:
+            menu = path == "mobile menu"
+            page.set_viewport_size({"width": 390 if menu else 1366, "height": 850})
+            page.goto(f"{origin}/{'' if menu else path}")
+            expect(page.locator("html.dark")).to_have_count(int(theme == "dark"))
+            if menu:
+                page.get_by_role("button", name="Toggle navigation menu").click()
+            page.add_script_tag(path=ROOT / "site/node_modules/axe-core/axe.min.js")
+            for state in ([], ["hover"], ["focus", "focus-visible"], ["hover", "active"]):
+                problems += [f"{theme} /{path} {state} {line}" for line in low_contrast(page, state)]
+        page.close()
+    if problems:
+        raise AssertionError("Hard to read:\n" + "\n".join(problems))
+    print(f"Passed the contrast of {len(paths)} pages in both themes")
+
+
 def run(origin):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -251,6 +297,7 @@ def run(origin):
                 raise
             finally:
                 page.close()
+        check_contrast(browser, origin)
         browser.close()
 
 

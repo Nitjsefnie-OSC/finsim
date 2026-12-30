@@ -26,7 +26,7 @@ export function MutationAlert({
         "rounded-lg border p-2.5 text-[11px] leading-relaxed",
         isAuthGuard
           ? "border-amber-300/80 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200"
-          : "border-rose-500/30 bg-rose-500/10 font-mono text-rose-700 dark:text-rose-300",
+          : "border-rose-500/30 bg-rose-500/10 font-mono text-rose-800 dark:text-rose-300",
       )}
     >
       <div className="flex items-start gap-2">

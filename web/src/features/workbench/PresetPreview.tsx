@@ -54,7 +54,7 @@ export function PresetPreview({ id, preset, faults, busy, onRun, onCancel }: Pre
         {rule && <li>Removes that rule again if the transfer did not use it up.</li>}
       </ol>
       {inTheWay.length > 0 ? (
-        <p role="status" className="text-amber-700 dark:text-amber-300">
+        <p role="status" className="text-amber-800 dark:text-amber-300">
           Cannot run while other rules act on these banks: {inTheWay.map(describeRule).join(", ")}.
           Remove them in Fault Rules, or wait until they are used up.
         </p>
@@ -66,7 +66,7 @@ export function PresetPreview({ id, preset, faults, busy, onRun, onCancel }: Pre
           type="button"
           disabled={busy || inTheWay.length > 0}
           onClick={onRun}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 font-semibold text-white transition hover:bg-signal-500 disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 font-semibold text-white transition hover:bg-signal-700 disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
         >
           <Play className="h-3.5 w-3.5" />
           Run Preset
