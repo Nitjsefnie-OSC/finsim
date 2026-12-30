@@ -1887,6 +1887,7 @@ A proposed check or illustrative example does not establish implementation evide
 | AC-090 | Rollback cannot expose previously protected endpoints |
 | AC-091 | Java and Python clients demonstrate equivalent authorization behaviour |
 | AC-092 | Security restrictions preserve the three required independent replay repetitions |
+| AC-093 | When a participant applies an operation, its response is dropped, and downstream audit reporting is offline while durable authorization evidence and recovery authority stay available, the recovery worker reconciles the original operation under the same identity, retains the evidence for reporting once the service returns, and observes exactly one financial effect with no replacement operation |
 
 ### Test implementation
 
@@ -1929,7 +1930,7 @@ Do not rely on arbitrary sleeps to establish authorization or revocation orderin
 | NFR-06 | §§9, 11, 22 | Legacy compatibility and client parity |
 | NFR-07 | §22 | Authorization overhead and operational measurements |
 | NFR-08 | §§3–4 | Credential provisioning and onboarding |
-| NFR-09 | §§12, 20–21 | Restricted diagnostics and auditability |
+| NFR-09 | §§12, 20–21 | Restricted diagnostics and auditability (`AC-087`, `AC-093`) |
 | NFR-10 | §§9, 20, 22 | Accessible authorization and error workflows |
 
 Extend the existing NFR-05 traceability entry to include T4 explicitly for refund, reconciliation and statement authorization.
