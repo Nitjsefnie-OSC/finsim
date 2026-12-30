@@ -111,6 +111,7 @@ interface DemoState {
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
   appliedLegs: Map<string, Set<"DEBIT" | "CREDIT" | "REVERSAL">>;
+  rejectedLegs: Map<string, { reasonCode: string; message: string }>;
   rejectedReversals: Map<string, { reasonCode: string; message: string }>;
   pendingRejectionReasons: Map<string, string>;
   statusQueryOverrides: Map<string, DemoStatusQueryOverride>;
@@ -175,6 +176,7 @@ function createInitialState(): DemoState {
     transfers: new Map(),
     traces: new Map(),
     appliedLegs: new Map(),
+    rejectedLegs: new Map(),
     rejectedReversals: new Map(),
     pendingRejectionReasons: new Map(),
     statusQueryOverrides: new Map(),
@@ -397,6 +399,15 @@ function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT" | "REVERSAL"): voi
   const existing = state.appliedLegs.get(txId) ?? new Set<"DEBIT" | "CREDIT" | "REVERSAL">();
   existing.add(leg);
   state.appliedLegs.set(txId, existing);
+}
+
+function recordRejectedLeg(
+  txId: string,
+  leg: "DEBIT" | "CREDIT",
+  reasonCode: string,
+  message: string,
+): void {
+  state.rejectedLegs.set(`${txId}:${leg}`, { reasonCode, message });
 }
 
 function stageMatches(
@@ -743,6 +754,28 @@ function queryDemoLegStatus(
 
   if (appliedLookup.leg === "REVERSAL") {
     const rejected = state.rejectedReversals.get(appliedLookup.txId);
+    if (rejected) {
+      events.push({
+        ...step(24),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: institutionId,
+        request: { method: "GET", path },
+        response: {
+          status: 200,
+          transactionId: queryTxId,
+          leg,
+          paymentStatus: "REJECTED",
+          reasonCode: rejected.reasonCode,
+          provenance: "SYNTHETIC",
+          message: rejected.message,
+        },
+        durationMs: 24,
+      });
+      return { kind: "REJECTED", reasonCode: rejected.reasonCode };
+    }
+  } else {
+    const rejected = state.rejectedLegs.get(`${appliedLookup.txId}:${appliedLookup.leg}`);
     if (rejected) {
       events.push({
         ...step(24),
@@ -1657,11 +1690,13 @@ export const demoEngine = {
     );
 
     if (debitFault?.type === "TIMEOUT") {
-      const lostAckAfterProcessing =
-        debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && debitCheck.ok;
+      const processedAfterFault = debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+      const lostAckAfterProcessing = processedAfterFault && debitCheck.ok;
       if (lostAckAfterProcessing) {
         debitCheck.account.balanceScaled -= amountScaled;
         markLegApplied(txId, "DEBIT");
+      } else if (processedAfterFault && !debitCheck.ok) {
+        recordRejectedLeg(txId, "DEBIT", debitCheck.reasonCode, debitCheck.message);
       }
       events.push({
         ...step(120),
@@ -1674,7 +1709,9 @@ export const demoEngine = {
           behavior: debitFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): DEBIT applied at source, response lost"
-            : "Injected TIMEOUT fault on DEBIT leg",
+            : processedAfterFault
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): DEBIT processed and rejected at source, response lost"
+              : "Injected TIMEOUT fault on DEBIT leg",
         },
         durationMs: 120,
       });
@@ -1842,11 +1879,13 @@ export const demoEngine = {
     );
 
     if (creditFault?.type === "TIMEOUT") {
-      const lostAckAfterProcessing =
-        creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && creditCheck.ok;
+      const processedAfterFault = creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+      const lostAckAfterProcessing = processedAfterFault && creditCheck.ok;
       if (lostAckAfterProcessing) {
         creditCheck.account.balanceScaled += amountScaled;
         markLegApplied(txId, "CREDIT");
+      } else if (processedAfterFault && !creditCheck.ok) {
+        recordRejectedLeg(txId, "CREDIT", creditCheck.reasonCode, creditCheck.message);
       }
       events.push({
         ...step(140),
@@ -1859,7 +1898,9 @@ export const demoEngine = {
           behavior: creditFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied at destination, response lost"
-            : "Injected TIMEOUT fault on CREDIT leg",
+            : processedAfterFault
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT processed and rejected at destination, response lost"
+              : "Injected TIMEOUT fault on CREDIT leg",
         },
         durationMs: 140,
       });
@@ -2230,13 +2271,24 @@ export const demoEngine = {
     const creditPostOverride = consumePaymentPostOverride(tx.to.institutionId, creditKey, "CREDIT");
 
     if (destFault?.type === "TIMEOUT") {
+      const processedAfterFault = destFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
       const lostAckAfterProcessing =
-        destFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" &&
-        creditCheck.ok &&
-        creditPostOverride === null;
+        processedAfterFault && creditCheck.ok && creditPostOverride === null;
+      const rejectedAfterProcessing =
+        processedAfterFault && (creditPostOverride?.kind === "REJECTED" || !creditCheck.ok);
       if (lostAckAfterProcessing && !state.appliedLegs.get(transactionId)?.has("CREDIT")) {
         creditCheck.account.balanceScaled += amountScaled;
         markLegApplied(transactionId, "CREDIT");
+      } else if (rejectedAfterProcessing) {
+        const rejectCode =
+          creditPostOverride?.kind === "REJECTED"
+            ? creditPostOverride.reasonCode
+            : (!creditCheck.ok ? creditCheck.reasonCode : "REJECTED");
+        const rejectMsg =
+          creditPostOverride?.kind === "REJECTED"
+            ? (creditPostOverride.message ?? `Credit rejected (${rejectCode})`)
+            : (!creditCheck.ok ? creditCheck.message : `Credit rejected (${rejectCode})`);
+        recordRejectedLeg(transactionId, "CREDIT", rejectCode, rejectMsg);
       }
       events.push({
         ...step(120),
@@ -2249,7 +2301,9 @@ export const demoEngine = {
           behavior: destFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied on retry, response lost"
-            : "Retried CREDIT timed out; remains UNKNOWN (RETRY_CREDIT)",
+            : rejectedAfterProcessing
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT processed and rejected on retry, response lost"
+              : "Retried CREDIT timed out; remains UNKNOWN (RETRY_CREDIT)",
         },
         durationMs: 120,
       });
