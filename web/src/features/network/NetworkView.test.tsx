@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { NetworkView } from "./NetworkView";
@@ -112,6 +113,37 @@ describe("NetworkView", () => {
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(api.addNetworkMember).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["after a registration", register],
+    ["on its own", join],
+  ])("keeps a join %s that fails after a switch out of the other network", async (_when, button) => {
+    let select!: (networkId: string) => void;
+    function Switching() {
+      const [networkId, setNetworkId] = useState("sandbox");
+      select = setNetworkId;
+      return <NetworkView mode="live" networkId={networkId} />;
+    }
+    const { queryClient } = renderWithProviders(<Switching />);
+    const members = () => 
+      queryClient.getQueryCache().findAll({ queryKey: ["directory"] }).find((q) => q.queryKey.includes("sandbox"));
+    await waitFor(() => expect(join()).toBeEnabled());
+    let fail!: (reason: Error) => void;
+    api.addNetworkMember.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    await userEvent.setup().click(button());
+    await waitFor(() => expect(api.addNetworkMember).toHaveBeenCalledOnce());
+
+    act(() => select("other"));
+    await screen.findByRole("button", { name: "Join other" });
+    expect(members()?.state.isInvalidated).toBe(false);
+    await act(async () => fail(new Error("Join unavailable")));
+
+    // The network where the join began is read again, and a toast says what failed.
+    await waitFor(() => expect(members()?.state.isInvalidated).toBe(true));
+    expect(screen.getByText(/Join unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(picker()).toHaveValue("bank-b");
   });
 
   it("offers no join while the members can't be read", async () => {

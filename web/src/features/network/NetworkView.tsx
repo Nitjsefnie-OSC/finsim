@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Globe, Plus, UserPlus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -57,10 +57,12 @@ export function NetworkView({
     previousContext.current = { mode, networkId, defaultBaseUrl };
   }, [mode, networkId, defaultBaseUrl]);
 
-  const handleMutationError = (err: unknown, fallback: string, context = "") => {
+  const handleMutationError = (err: unknown, fallback: string, inScope = true, context = "") => {
     const isAuthGuard = isOperatorGuardError(err);
     const msg = context + formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
-    setErrorState({ message: msg, isAuthGuard });
+    if (inScope) {
+      setErrorState({ message: msg, isAuthGuard });
+    }
     showToast(msg, isAuthGuard ? "warning" : "error");
   };
 
@@ -90,6 +92,19 @@ export function NetworkView({
     queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
   };
 
+  const viewScope = JSON.stringify([mode, apiBaseUrl, networkId]);
+  const viewScopeRef = useRef(viewScope);
+  useLayoutEffect(() => {
+    viewScopeRef.current = viewScope;
+  }, [viewScope]);
+  // The callbacks of a mutation see the network shown when it ends; these are of the one where it began.
+  const captureScope = () => ({
+    isSameScope: () => viewScopeRef.current === viewScope,
+    refreshMembers,
+    refreshInstitutions: () =>
+      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] }),
+  });
+
   const join = async (institutionId: string) => {
     try {
       await api.addNetworkMember(networkId, institutionId);
@@ -111,6 +126,7 @@ export function NetworkView({
 
   const registerMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: captureScope,
     mutationFn: async () => {
       const created = await api.registerInstitution({
         id,
@@ -129,31 +145,38 @@ export function NetworkView({
       }
       return { created };
     },
-    onSuccess: ({ created, joinFailure }) => {
+    onSuccess: ({ created, joinFailure }, _vars, scope) => {
+      const inScope = scope.isSameScope();
       if (joinFailure) {
-        // The picker offers the join alone, so nobody has to register again.
-        setExistingMemberId(created.id);
-        handleMutationError(joinFailure.err, "Failed to add member", joinFailure.context);
-      } else {
+        if (inScope) {
+          // The picker offers the join alone, so nobody has to register again.
+          setExistingMemberId(created.id);
+        }
+        handleMutationError(joinFailure.err, "Failed to add member", inScope, joinFailure.context);
+      } else if (inScope) {
         setErrorState(null);
       }
     },
-    onSettled: () => {
-      refreshMembers();
-      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
+    onSettled: (_data, _err, _vars, scope) => {
+      scope?.refreshMembers();
+      scope?.refreshInstitutions();
     },
-    onError: (err) => handleMutationError(err, "Registration failed"),
+    onError: (err, _vars, scope) =>
+      handleMutationError(err, "Registration failed", scope?.isSameScope()),
   });
 
   const addMemberMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: captureScope,
     mutationFn: join,
-    onSuccess: () => {
+    onSuccess: (_data, _vars, scope) => {
+      if (!scope.isSameScope()) return;
       setErrorState(null);
       setExistingMemberId("");
     },
-    onSettled: refreshMembers,
-    onError: (err) => handleMutationError(err, "Failed to add member"),
+    onSettled: (_data, _err, _vars, scope) => scope?.refreshMembers(),
+    onError: (err, _vars, scope) =>
+      handleMutationError(err, "Failed to add member", scope?.isSameScope()),
   });
 
   const directory = directoryQuery.data;
