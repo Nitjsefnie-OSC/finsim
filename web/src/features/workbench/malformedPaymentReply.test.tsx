@@ -31,7 +31,31 @@ describe("a payment answered with something other than a transfer (#355)", () =>
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (init?.method === "POST") return Promise.resolve(new Response(body, { status }));
       const answer = url.endsWith("/directory")
-        ? { networkId: "sandbox", name: "Sandbox", currencies: ["USD"], participants: [] }
+        ? {
+            networkId: "sandbox",
+            name: "Sandbox",
+            currencies: ["USD"],
+            participants: [
+              {
+                id: "bank-a",
+                name: "Bank A",
+                type: "BANK",
+                baseUrl: "http://bank-a:9001",
+                capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+                status: "ACTIVE",
+                provenance: "SYNTHETIC",
+              },
+              {
+                id: "bank-b",
+                name: "Bank B",
+                type: "BANK",
+                baseUrl: "http://bank-b:9002",
+                capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+                status: "ACTIVE",
+                provenance: "SYNTHETIC",
+              },
+            ],
+          }
         : [];
       return Promise.resolve(new Response(JSON.stringify(answer)));
     });
@@ -48,7 +72,9 @@ describe("a payment answered with something other than a transfer (#355)", () =>
     );
     const key = screen.getByLabelText<HTMLInputElement>("Idempotency-Key").value;
 
-    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    const sendButton = screen.getByRole("button", { name: "Send Transfer" });
+    await vi.waitFor(() => expect(sendButton).toBeEnabled());
+    await user.click(sendButton);
 
     expect(await screen.findByText(/Latest submission outcome unconfirmed/)).toBeInTheDocument();
     expect(screen.getByText(key)).toBeInTheDocument();

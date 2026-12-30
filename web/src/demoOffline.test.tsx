@@ -204,7 +204,45 @@ describe("Demo changes without a connection (#503)", () => {
   });
 
   it("still holds a Live transfer back until the connection returns", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (init?.method === "POST") {
+        return Promise.reject(new TypeError("offline"));
+      }
+      if (url.endsWith("/directory")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              networkId: "sandbox",
+              name: "Sandbox",
+              currencies: ["USD"],
+              participants: [
+                {
+                  id: "bank-a",
+                  name: "Bank A",
+                  type: "BANK",
+                  baseUrl: "http://bank-a:9001",
+                  capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+                  status: "ACTIVE",
+                  provenance: "SYNTHETIC",
+                },
+                {
+                  id: "bank-b",
+                  name: "Bank B",
+                  type: "BANK",
+                  baseUrl: "http://bank-b:9002",
+                  capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+                  status: "ACTIVE",
+                  provenance: "SYNTHETIC",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.reject(new TypeError("offline"));
+    });
     const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").length;
     await open("workbench", "live");
     await connection("offline");

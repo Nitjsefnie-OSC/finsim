@@ -4,7 +4,14 @@ import { useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
-import type { ConnectionMode, FaultBehavior, FaultStage, FaultType } from "@/api/types";
+import type {
+  ConnectionMode,
+  FaultBehavior,
+  FaultStage,
+  FaultType,
+  Institution,
+} from "@/api/types";
+import { getAuthoritativeQueryData, resolveSelectedId } from "@/lib/directoryTargets";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { MutationAlert } from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
@@ -40,7 +47,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [target, setTarget] = useState("bank-b");
+  const [target, setTarget] = useState("");
   const [type, setType] = useState<FaultType>("TIMEOUT");
   const [stage, setStage] = useState<FaultStage | "">("");
   const [behavior, setBehavior] = useState<FaultBehavior>("BEFORE_PROCESSING");
@@ -64,16 +71,30 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
     queryFn: () => api.listFaults(),
   });
 
+  const institutionsQueryKey = ["institutions", mode, apiBaseUrl] as const;
+
   const institutionsQuery = useQuery({
-    queryKey: ["institutions", mode, apiBaseUrl],
+    queryKey: institutionsQueryKey,
     queryFn: () => api.listInstitutions(),
   });
 
+  const institutionsReady = institutionsQuery.isSuccess && !institutionsQuery.isError;
+  const institutions = institutionsReady ? (institutionsQuery.data ?? []) : [];
+  const effectiveTarget = resolveSelectedId(target, institutions);
+
   const addMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
-    mutationFn: () =>
-      api.addFault({
-        target,
+    mutationFn: (selectedTarget: string) => {
+      const latest = getAuthoritativeQueryData<Institution[]>(queryClient, institutionsQueryKey);
+      if (!latest || !selectedTarget || !latest.some((inst) => inst.id === selectedTarget)) {
+        return Promise.reject(
+          new Error(
+            "Selected target institution is not present in the loaded directory. Refresh and try again.",
+          ),
+        );
+      }
+      return api.addFault({
+        target: selectedTarget,
         type,
         stage: stage || undefined,
         behavior: type === "TIMEOUT" ? behavior : undefined,
@@ -81,7 +102,8 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         delayMs: type === "DELAY" && delayMs ? Number(delayMs) : undefined,
         probability: probability ? Number(probability) : 1.0,
         seed: seed.trim() ? Number(seed) : undefined,
-      }),
+      });
+    },
     onSuccess: () => {
       setErrorState(null);
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
@@ -110,7 +132,11 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   });
 
   const faults = faultsQuery.data ?? [];
-  const institutions = institutionsQuery.data ?? [];
+  const targetPlaceholder = institutionsQuery.isPending
+    ? "Loading institutions…"
+    : institutionsQuery.isError
+      ? "Institutions unavailable"
+      : "No registered institutions";
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -129,24 +155,35 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
           Add Fault Rule
         </h2>
 
-        <label htmlFor="fault-target" className="block space-y-1 text-xs">
-          <span className="text-slate-600 dark:text-slate-400">Target Institution</span>
-          <select
-            id="fault-target"
-            name="target"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
-          >
-            {(institutions.length ? institutions : [{ id: "bank-a" }, { id: "bank-b" }]).map(
-              (i) => (
-                <option key={i.id} value={i.id}>
-                  {i.id}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
+        <div className="space-y-1 text-xs">
+          <label htmlFor="fault-target" className="block space-y-1 text-xs">
+            <span className="text-slate-600 dark:text-slate-400">Target Institution</span>
+            <select
+              id="fault-target"
+              name="target"
+              value={effectiveTarget}
+              disabled={institutions.length === 0}
+              onChange={(e) => setTarget(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+            >
+              {institutions.length === 0 ? (
+                <option value="">{targetPlaceholder}</option>
+              ) : (
+                institutions.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.id}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          {institutionsQuery.isError && (
+            <p className="text-[11px] text-rose-600 dark:text-rose-400" role="note">
+              Could not load registered institutions. Target selection is disabled until discovery
+              succeeds.
+            </p>
+          )}
+        </div>
 
         <label htmlFor="fault-type" className="block space-y-1 text-xs">
           <span className="text-slate-600 dark:text-slate-400">Fault Type</span>
@@ -270,8 +307,11 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
 
         <button
           type="button"
-          disabled={addMutation.isPending}
+          disabled={addMutation.isPending || !institutionsReady || !effectiveTarget}
           onClick={() => {
+            if (!institutionsReady || !effectiveTarget) {
+              return;
+            }
             if (!isSafeSeedInput(seed)) {
               setErrorState({
                 message: `PRNG seed must be an integer in plain digits, within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would not reach the server as typed.`,
@@ -279,7 +319,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
               });
               return;
             }
-            addMutation.mutate();
+            addMutation.mutate(effectiveTarget);
           }}
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
         >
