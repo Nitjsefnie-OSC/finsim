@@ -9,6 +9,20 @@ const VIEWPORTS = [
   { width: 740, height: 360 },
 ];
 
+const CLOCK = {
+  virtualNow: "2026-01-01T00:00:00Z",
+  baseline: "2026-01-01T00:00:00Z",
+  pendingEvents: 2,
+  controlEnabled: true,
+};
+
+const LIVE_CLOCK_PANEL = {
+  url: "/?mode=live",
+  trigger: /Virtual/,
+  dialog: "Virtual Clock Controls",
+  close: "Close virtual clock popover",
+};
+
 const PANELS = [
   {
     url: "/?mode=live",
@@ -16,24 +30,22 @@ const PANELS = [
     dialog: "Live API Connection Settings",
     close: "Close Live API settings",
   },
-  {
-    url: "/?mode=demo",
-    trigger: /Virtual/,
-    dialog: "Virtual Clock Controls",
-    close: "Close virtual clock popover",
-  },
+  LIVE_CLOCK_PANEL,
+  { ...LIVE_CLOCK_PANEL, url: "/?mode=demo" },
 ];
 
 for (const viewport of VIEWPORTS) {
   for (const panel of PANELS) {
-    test(`${panel.dialog} stays in reach at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    const mode = panel.url.split("=")[1];
+    test(`${panel.dialog} (${mode}) stays in reach at ${viewport.width}x${viewport.height}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.route(/\/(api|actuator)\//, (route) => route.fulfill({ status: 503, json: {} }));
+      await page.route("**/api/v1/clock", (route) => route.fulfill({ json: CLOCK }));
       await page.goto(panel.url);
       const trigger = page.getByRole("button", { name: panel.trigger });
       const dialog = page.getByRole("dialog", { name: panel.dialog });
       await expect(trigger).toBeVisible();
-      if (panel.url.endsWith("demo")) await expect(trigger).not.toContainText("Syncing");
+      await expect(page.getByRole("button", { name: /Virtual/ })).toContainText("2026-01-01");
 
       await trigger.press("Enter");
       await expect(dialog).toBeVisible();
@@ -58,6 +70,10 @@ for (const viewport of VIEWPORTS) {
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
       await expect(trigger).toBeFocused();
+
+      await trigger.press("Enter");
+      await page.getByRole("heading", { name: "FinSim Cockpit" }).click();
+      await expect(dialog).toHaveCount(0);
     });
   }
 }
