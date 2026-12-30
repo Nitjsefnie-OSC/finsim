@@ -123,7 +123,7 @@ describe("Cockpit fault, trace, and network regressions", () => {
     renderWithProviders(<FaultsView mode="live" />);
     fireEvent.click(await screen.findByRole("button", { name: /Clear All/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("clear failed");
-    expect(showToast).toHaveBeenCalledWith("clear failed", "error");
+    expect(showToast).toHaveBeenCalledWith("clear failed", "error", { announced: false });
   });
 
   it("updates the institution URL default when mode changes", async () => {

@@ -23,7 +23,11 @@ import type {
   NetworkDirectory,
   TransferResponse,
 } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
@@ -128,9 +132,7 @@ export function WorkbenchView({
   const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
   const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
-    null,
-  );
+  const [errorState, setErrorState] = useState<MutationError | null>(null);
   const [showGuide, setShowGuide] = useState(false);
   const [previewed, setPreviewed] = useState<WorkbenchPreset | null>(null);
   const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -226,8 +228,12 @@ export function WorkbenchView({
       idempotencyKey,
       apiBaseUrl: mode === "live" ? apiBaseUrl : "",
     });
-    if (navigator.clipboard?.writeText) {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable");
       await navigator.clipboard.writeText(cmd);
+    } catch {
+      showToast("Could not copy CLI command. Check clipboard permissions and try again.", "error");
+      return;
     }
     setCopiedCli(true);
     if (cliTimerRef.current !== null) {
@@ -245,8 +251,8 @@ export function WorkbenchView({
   const handleMutationError = (err: unknown, fallback: string) => {
     const isAuthGuard = isOperatorGuardError(err);
     const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
-    setErrorState({ message: msg, isAuthGuard });
-    showToast(msg, isAuthGuard ? "warning" : "error");
+    setErrorState(mutationError(msg, isAuthGuard));
+    showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
   };
 
   const refreshAll = () => {
@@ -542,12 +548,14 @@ export function WorkbenchView({
       if (status === 404 || code === "DEMO_RESET") return;
       const reason = formatMutationError(err, "No answer", Boolean(getStoredOperatorToken()));
       const message = `The rule this preset added (${describeRule(rule)}) may still be active. Remove it in Fault Rules. ${reason}`;
-      showToast(message, "warning");
+      showToast(message, "warning", { announced: !isSameScope() });
       if (!isSameScope()) return;
-      setErrorState((prev) => ({
-        message: prev ? `${prev.message} ${message}` : message,
-        isAuthGuard: Boolean(prev?.isAuthGuard) || isOperatorGuardError(err),
-      }));
+      setErrorState((prev) =>
+        mutationError(
+          prev ? `${prev.message} ${message}` : message,
+          Boolean(prev?.isAuthGuard) || isOperatorGuardError(err),
+        ),
+      );
     }
   };
 
@@ -915,6 +923,7 @@ export function WorkbenchView({
 
             {errorState && (
               <MutationAlert
+                key={errorState.id}
                 message={errorState.message}
                 isAuthGuard={errorState.isAuthGuard}
                 mode={mode}

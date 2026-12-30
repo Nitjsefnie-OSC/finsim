@@ -530,9 +530,14 @@ function AppShell({
             <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
 
             {/* Dual-Mode Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+            <div
+              role="group"
+              aria-label="Connection mode"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
               <button
                 type="button"
+                aria-pressed={mode === "demo"}
                 onClick={() => handleModeChange("demo")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -545,6 +550,7 @@ function AppShell({
               </button>
               <button
                 type="button"
+                aria-pressed={mode === "live"}
                 onClick={() => handleModeChange("live")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",

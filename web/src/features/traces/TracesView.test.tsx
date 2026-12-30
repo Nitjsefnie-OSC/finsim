@@ -278,6 +278,17 @@ describe("TracesView", () => {
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(tx));
   });
 
+  it("announces the outcome of a resolved transfer", async () => {
+    const user = userEvent.setup();
+    const pending = { ...tx, state: "UNKNOWN" as const };
+    renderWithProviders(
+      <TracesView mode="live" networkId="sandbox" selected={pending} onSelect={vi.fn()} onUpdate={vi.fn()} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
+    const outcome = await screen.findByText(`Transfer ${tx.transactionId} resolved (${tx.state})`);
+    expect(outcome.closest("[aria-live]")).not.toBeNull();
+  });
+
   it("ignores a resolve error from an earlier network even when the transfer ID matches", async () => {
     const user = userEvent.setup();
     const pending = { ...tx, state: "UNKNOWN" as const };

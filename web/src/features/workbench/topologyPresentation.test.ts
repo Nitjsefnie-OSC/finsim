@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { TransferResponse } from "@/api/types";
-import { computeParticipantVisualState } from "@/features/workbench/topologyPresentation";
+import type { Institution, TransferResponse } from "@/api/types";
+import {
+  computeParticipantVisualState,
+  describeTopology,
+} from "@/features/workbench/topologyPresentation";
 
 function makeTransfer(overrides: Partial<TransferResponse> = {}): TransferResponse {
   return {
@@ -130,5 +133,40 @@ describe("computeParticipantVisualState (self-transfers & cross-bank)", () => {
     expect(dest.statusPills).toEqual([{ text: "CREDIT TIMEOUT", variant: "warning" }]);
     expect(dest.edgeLabel).toBe("CREDIT");
     expect(dest.strokeColor).toBe("#f59e0b");
+  });
+});
+
+describe("describeTopology", () => {
+  const banks = ["bank-a", "bank-b"].map((id) => ({ id }) as Institution);
+  const payment = {
+    transactionId: "tx-1",
+    from: { institutionId: "bank-b", accountReference: "ACC-2" },
+    to: { institutionId: "bank-a", accountReference: "ACC-1" },
+  };
+  const sent = "The FinSim Switch connects bank-a, bank-b. Transfer tx-1 moves USD 100.00 from bank-b ACC-2 to bank-a ACC-1.";
+
+  it("names the banks when no transfer is shown", () => {
+    expect(describeTopology(banks, null)).toBe(
+      "The FinSim Switch connects bank-a, bank-b. No transfer is shown.",
+    );
+    expect(describeTopology([], null)).toBe(
+      "No institutions are connected to the FinSim Switch. No transfer is shown.",
+    );
+  });
+
+  it.each([
+    [{ state: "COMPLETED" as const }, "State: COMPLETED. bank-b: DEBIT OK. bank-a: CREDIT OK."],
+    [{ state: "UNKNOWN" as const }, "State: UNKNOWN. bank-b: DEBIT OK. bank-a: CREDIT TIMEOUT."],
+    [{ state: "UNKNOWN" as const, currentStage: "DEBIT_LEG" as const }, "State: UNKNOWN. bank-b: DEBIT TIMEOUT."],
+  ])("tells the direction and the legs of a transfer (%o)", (overrides, outcome) => {
+    expect(describeTopology(banks, makeTransfer({ ...payment, ...overrides }))).toBe(
+      `${sent} ${outcome}`,
+    );
+  });
+
+  it("names both legs of a transfer within one bank once", () => {
+    expect(describeTopology(banks, makeTransfer())).toContain(
+      "State: COMPLETED. bank-a: DEBIT OK, CREDIT OK.",
+    );
   });
 });

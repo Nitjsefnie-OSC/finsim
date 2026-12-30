@@ -5,7 +5,11 @@ import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { Capability, ConnectionMode, InstitutionType } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
@@ -43,9 +47,7 @@ export function NetworkView({
   const [capabilities, setCapabilities] = useState<Capability[]>(ALL_CAPABILITIES);
   const [joinAfter, setJoinAfter] = useState(true);
   const [existingMemberId, setExistingMemberId] = useState("");
-  const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
-    null,
-  );
+  const [errorState, setErrorState] = useState<MutationError | null>(null);
 
   const previousContext = useRef({ mode, networkId, defaultBaseUrl });
 
@@ -62,9 +64,9 @@ export function NetworkView({
     const isAuthGuard = isOperatorGuardError(err);
     const msg = context + formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
     if (inScope) {
-      setErrorState({ message: msg, isAuthGuard });
+      setErrorState(mutationError(msg, isAuthGuard));
     }
-    showToast(msg, isAuthGuard ? "warning" : "error");
+    showToast(msg, isAuthGuard ? "warning" : "error", { announced: !inScope });
   };
 
   const directoryQuery = useQuery({
@@ -203,6 +205,7 @@ export function NetworkView({
       {errorState && (
         <div className="lg:col-span-3">
           <MutationAlert
+            key={errorState.id}
             message={errorState.message}
             isAuthGuard={errorState.isAuthGuard}
             mode={mode}

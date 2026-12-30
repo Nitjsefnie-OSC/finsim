@@ -1,4 +1,5 @@
-import type { FaultRuleDto, FaultType, TransferResponse } from "@/api/types";
+import type { FaultRuleDto, FaultType, Institution, TransferResponse } from "@/api/types";
+import { formatMoney } from "@/lib/utils";
 
 export function findTimeoutFaultForTarget(
   faults: FaultRuleDto[],
@@ -120,4 +121,31 @@ export function computeParticipantVisualState(
     edgeLabel,
     strokeColor,
   };
+}
+
+/** The graph in words: its lines, and the legs of the shown transfer in the order the money moves. */
+export function describeTopology(
+  participants: Institution[],
+  transfer: TransferResponse | null,
+): string {
+  const ids = participants.map((participant) => participant.id);
+  const sentences = [
+    ids.length > 0
+      ? `The FinSim Switch connects ${ids.join(", ")}.`
+      : "No institutions are connected to the FinSim Switch.",
+  ];
+  if (!transfer) return `${sentences[0]} No transfer is shown.`;
+
+  const { from, to, money, transactionId, state } = transfer;
+  sentences.push(
+    `Transfer ${transactionId} moves ${formatMoney(money.amount, money.currency)} from ${from.institutionId} ${from.accountReference} to ${to.institutionId} ${to.accountReference}.`,
+    `State: ${state}.`,
+  );
+  for (const id of new Set([from.institutionId, to.institutionId])) {
+    const { statusPills } = computeParticipantVisualState(id, transfer, false);
+    if (statusPills.length > 0) {
+      sentences.push(`${id}: ${statusPills.map((pill) => pill.text).join(", ")}.`);
+    }
+  }
+  return sentences.join(" ");
 }

@@ -5,7 +5,11 @@ import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
@@ -45,10 +49,7 @@ export function TracesView({
   const { showToast } = useToast();
   const [lookupId, setLookupId] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [resolveErrorState, setResolveErrorState] = useState<{
-    message: string;
-    isAuthGuard: boolean;
-  } | null>(null);
+  const [resolveErrorState, setResolveErrorState] = useState<MutationError | null>(null);
 
   const [offset, setOffset] = useState(0);
   useEffect(() => setOffset(0), [mode, apiBaseUrl, networkId]);
@@ -124,6 +125,7 @@ export function TracesView({
         detailRefreshVersion.current += 1;
         setResolveErrorState(null);
         onUpdate(tx);
+        showToast(`Transfer ${tx.transactionId} resolved (${tx.state})`, "success");
       }
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
@@ -136,8 +138,8 @@ export function TracesView({
         "Resolve failed",
         Boolean(getStoredOperatorToken()),
       );
-      setResolveErrorState({ message: msg, isAuthGuard });
-      showToast(msg, isAuthGuard ? "warning" : "error");
+      setResolveErrorState(mutationError(msg, isAuthGuard));
+      showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
     },
   });
 
@@ -267,6 +269,7 @@ export function TracesView({
       <div className="space-y-3 lg:col-span-2">
         {resolveErrorState && (
           <MutationAlert
+            key={resolveErrorState.id}
             message={resolveErrorState.message}
             isAuthGuard={resolveErrorState.isAuthGuard}
             mode={mode}

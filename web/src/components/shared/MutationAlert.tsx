@@ -2,6 +2,20 @@ import { KeyRound, Lock } from "lucide-react";
 import type { ConnectionMode } from "@/api/types";
 import { cn } from "@/lib/utils";
 
+export interface MutationError {
+  message: string;
+  isAuthGuard: boolean;
+  /** The `key` of its `MutationAlert`: a second failure with the same text has to be announced again. */
+  id: number;
+}
+
+let lastErrorId = 0;
+
+export function mutationError(message: string, isAuthGuard: boolean): MutationError {
+  lastErrorId += 1;
+  return { message, isAuthGuard, id: lastErrorId };
+}
+
 interface MutationAlertProps {
   message: string | null;
   isAuthGuard?: boolean;
