@@ -618,4 +618,19 @@ describe("successful Live API answers (#355)", () => {
       createFinSimApi("live", "https://finsim.example.com").checkHealth(),
     ).rejects.toThrow(/No answer from https:\/\/finsim\.example\.com/);
   });
+
+  it("ends a health check that gets no answer at all", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const hangs = (_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
+      });
+    vi.stubGlobal("fetch", vi.fn(hangs));
+    const check = createFinSimApi("live", "https://finsim.example.com").checkHealth();
+    limit.abort();
+    await expect(check).rejects.toThrow(/No answer from/);
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    timeout.mockRestore();
+  });
 });

@@ -56,19 +56,22 @@ test("a Live link says Checking until the first answer and changes nothing on th
     if (request.method() !== "GET") changes.push(`${request.method()} ${request.url()}`);
   });
   await page.route(/\/(api|actuator)\//, (route) => route.fulfill({ status: 503, json: {} }));
-  let answer = () => {};
+  const held: (() => void)[] = [];
   await page.route(HEALTH, async (route) => {
-    await new Promise<void>((resolve) => {
-      answer = resolve;
-    });
+    await new Promise<void>((resolve) => held.push(resolve));
     await route.fulfill({ json: { status: "UP" } });
   });
 
-  await follow(page, LIVE_LINK);
-  for (const reload of [false, true]) {
-    if (reload) await page.reload();
+  const back = async () => {
+    await page.goBack();
+    await expect(page.getByRole("link", { name: "Open" })).toBeVisible();
+    await page.goForward();
+  };
+  for (const arrive of [() => follow(page, LIVE_LINK), () => page.reload(), back]) {
+    await arrive();
     await expect(liveControl(page)).toContainText("Checking");
-    answer();
+    await expect.poll(() => held.length).toBe(1);
+    held.pop()!();
     await expect(liveControl(page)).toContainText("Connected");
     expect(new URL(page.url()).searchParams.get("mode")).toBe("live");
   }

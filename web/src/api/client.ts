@@ -33,6 +33,8 @@ import type {
 
 export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
 export const OPERATOR_TOKEN_STORAGE_KEY = "finsim.operatorToken";
+/** A health check without an answer fails after this time; the state shown would be the last one until then. */
+const HEALTH_TIMEOUT_MS = 10_000;
 
 export interface CreateTransferResult {
   transfer: TransferResponse;
@@ -289,6 +291,7 @@ export function createFinSimApi(
         res = await fetch(apiUrl("/actuator/health"), {
           method: "GET",
           headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
         });
         text = await res.text();
       } catch {

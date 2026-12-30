@@ -220,11 +220,14 @@ describe("App shell", () => {
     vi.resetModules();
     const { App: LiveByDefault } = await import("./App");
     vi.unstubAllEnvs();
-    window.history.replaceState({}, "", `/${search}`);
+    window.history.replaceState({}, "", `/cockpit/${search}`);
     renderWithProviders(<LiveByDefault />);
 
     expect(screen.getByTestId("workbench-state")).toHaveAttribute("data-mode", mode);
     expect(api.checkHealth).toHaveBeenCalledTimes(mode === "live" ? 1 : 0);
+    expect(window.location.pathname + window.location.search).toBe(
+      `/cockpit/?tab=workbench&mode=${mode}&network=sandbox`,
+    );
   });
 
   it.each(["Cancel", "Apply"])("puts the focus back on the Live API trigger after %s", async (name) => {
