@@ -224,7 +224,7 @@ describe("App and Workbench scope integration", () => {
 
     expect(await screen.findByRole("button", { name: "Resolve Transfer" })).toBeInTheDocument();
     expect(await screen.findByRole("combobox", { name: /network/i })).toHaveValue("sandbox");
-    expect(window.location.search).toContain("network=sandbox");
+    await waitFor(() => expect(window.location.search).toContain("network=sandbox"));
     expect(window.location.search).toContain("tx=tx-delayed");
     expect(screen.getByText("tx-delayed belongs to network sandbox. Switched to it.")).toBeInTheDocument();
   });
@@ -241,7 +241,7 @@ describe("App and Workbench scope integration", () => {
     await user.click(screen.getByRole("button", { name: "Search transfer" }));
 
     await waitFor(() => expect(network).toHaveValue("sandbox"));
-    expect(new URLSearchParams(window.location.search).get("tx")).toBe("tx-delayed");
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("tx")).toBe("tx-delayed"));
     expect(screen.getByText("tx-delayed belongs to network sandbox. Switched to it.")).toBeInTheDocument();
   });
 
@@ -255,8 +255,9 @@ describe("App and Workbench scope integration", () => {
       await screen.findByText("tx-delayed belongs to network removed, which is not available here."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+    // The address follows in an effect, which can run after the message is on the page.
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("tx")).toBeNull());
     expect(new URLSearchParams(window.location.search).get("network")).toBe("other");
-    expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
   });
 
   it.each(["network", "mode", "origin"])(
