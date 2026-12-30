@@ -161,6 +161,8 @@ function AppShell({
     queryFn: () => api.checkHealth(),
     refetchInterval: mode === "live" ? 15000 : false,
     enabled: mode === "live",
+    // Offline, a check has to fail; one that waits for the connection would leave the last answer standing.
+    networkMode: "always",
   });
 
   const networksQuery = useQuery({
@@ -560,7 +562,7 @@ function AppShell({
               <LiveApiControl
                 apiBaseUrl={apiBaseUrl}
                 operatorToken={operatorToken}
-                isHealthy={healthQuery.isSuccess}
+                health={healthQuery.status}
                 connectionProblem={healthQuery.error?.message}
                 guardState={guardState}
                 isOpen={isUrlPopoverOpen}
