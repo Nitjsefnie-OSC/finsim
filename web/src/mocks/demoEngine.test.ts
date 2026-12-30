@@ -692,6 +692,12 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     // Seed 0 must also be deterministic (not skipped as falsy)
     expect(runSeededSequence(0)).toEqual(runSeededSequence(0));
 
+    // Demo uses a seed's low 32 bits only, as docs/known-limitations.md says
+    expect(runSeededSequence(42 + 2 ** 32)).toEqual(run1);
+    expect(runSeededSequence(42 - 2 ** 32)).toEqual(run1);
+    expect(runSeededSequence(43)).not.toEqual(run1);
+    expect(runSeededSequence(42 + 2 ** 31)).not.toEqual(run1);
+
     // Deleting / clearing resets rules cleanly without leaking stale faults
     demoEngine.clearFaults();
     expect(demoEngine.listFaults()).toHaveLength(0);
