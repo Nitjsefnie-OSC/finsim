@@ -74,3 +74,48 @@ test("works when browser storage is denied", async ({ page }) => {
   await expect(page.getByText("COMPLETED", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/Execution Trace \(\d+ events\)/)).toBeVisible();
 });
+
+test("Reset drops a payment sent in the same browser task", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("bank-a:ACC-1: USD 1,000.00")).toBeVisible();
+  await page.evaluate(() => {
+    const click = (label: string) =>
+      Array.from(document.querySelectorAll("button"))
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+    click("Send Transfer");
+    click("Reset");
+  });
+  await expect(page.getByText("Demo balances, faults, and history reset")).toBeVisible();
+  // Longer than the 90 ms that the Demo adapter holds a request back.
+  await page.waitForTimeout(500);
+
+  await expect(page.getByText("bank-a:ACC-1: USD 1,000.00")).toBeVisible();
+  await expect(page.getByText(/tx-\d{5}/)).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]tx=/);
+  await page.getByRole("button", { name: "Traces", exact: true }).last().click();
+  await expect(page.getByText("No transfers recorded yet.", { exact: false })).toBeVisible();
+});
+
+test("Reset asks before it removes payments and fault rules", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Timeout → UNKNOWN/ }).click();
+  await expect(page).toHaveURL(/[?&]tx=tx-00001/);
+  await expect(page.getByText("bank-a:ACC-1: USD 950.00")).toBeVisible();
+  await page.getByRole("button", { name: "Fault Rules" }).last().click();
+  await page.getByRole("button", { name: "Inject Fault Rule" }).click();
+  const noRules = page.getByText("No active faults.", { exact: false });
+  await expect(noRules).toHaveCount(0);
+
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]tx=tx-00001/);
+  await expect(noRules).toHaveCount(0);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(noRules).toBeVisible();
+  await expect(page).not.toHaveURL(/[?&]tx=/);
+  await page.getByRole("button", { name: "Workbench", exact: true }).last().click();
+  await expect(page.getByText("bank-a:ACC-1: USD 1,000.00")).toBeVisible();
+});

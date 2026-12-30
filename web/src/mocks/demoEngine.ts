@@ -120,6 +120,7 @@ interface DemoState {
   seq: number;
   faultSeq: number;
   virtualOffsetMs: number;
+  changed: boolean;
 }
 
 function createInitialState(): DemoState {
@@ -183,6 +184,7 @@ function createInitialState(): DemoState {
     seq: 1,
     faultSeq: 1,
     virtualOffsetMs: 0,
+    changed: false,
   };
 }
 
@@ -190,6 +192,27 @@ let state: DemoState = createInitialState();
 
 export function resetDemoEngine(): void {
   state = createInitialState();
+}
+
+/** Whether a reset would lose anything: a payment, a fault rule, a member or clock time. */
+export function hasDemoChanges(): boolean {
+  return state.changed;
+}
+
+/**
+ * Binds a change to the state it was requested in. If a reset replaces that state before the
+ * change runs, it is rejected instead of being applied to the new state.
+ */
+export function bindDemoChange<T>(change: () => T): () => T {
+  const requestedIn = state;
+  return () => {
+    if (state !== requestedIn) {
+      throw new DemoApiError(409, "DEMO_RESET", "Demo was reset before this change ran.");
+    }
+    const result = change();
+    state.changed = true;
+    return result;
+  };
 }
 
 export function setDemoStatusQueryOverride(
