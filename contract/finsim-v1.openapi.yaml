@@ -361,7 +361,12 @@ paths:
       tags: [Network API]
       operationId: listTransfers
       summary: List transfers for a simulation run.
-      description: Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the active simulation run.
+      description: >-
+        Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the
+        active simulation run. Pages are cut by offset, so a transfer added or removed above a page between two
+        requests moves its rows, and a client that reads several pages can see a transfer twice or miss one. To
+        notice that, start each later page on the last row of the page before (advance `offset` by `limit - 1`)
+        and check that its first transfer is still that one. If it is not, start again from `offset=0`.
       parameters:
         - { name: networkId, in: query, schema: { type: string }, description: Filter by network. }
         - { name: state, in: query, schema: { $ref: "#/components/schemas/TransferState" }, description: Filter by state. }
