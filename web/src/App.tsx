@@ -38,6 +38,7 @@ import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
+import { PUBLIC_SITE_URL } from "@/lib/siteUrl";
 import {
   buildCockpitSearch,
   type CockpitTabId,
@@ -45,10 +46,6 @@ import {
 } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
 import { getDemoSession, hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
-
-const PUBLIC_SITE_URL = (
-  import.meta.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech"
-).replace(/\/+$/, "");
 
 type TabId = CockpitTabId;
 

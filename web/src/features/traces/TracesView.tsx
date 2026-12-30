@@ -14,6 +14,7 @@ import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { PAGE_SIZE, useTransferHistory } from "@/features/traces/useTransferHistory";
+import { RESOLVE_MUTATION, useResolving } from "@/features/traces/useResolving";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
@@ -114,7 +115,9 @@ export function TracesView({
     }
   };
 
+  const resolving = useResolving(selectedId);
   const resolveMutation = useMutation({
+    mutationKey: RESOLVE_MUTATION,
     networkMode: mutationNetworkMode(mode),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
     onSuccess: (tx, { id, scope }) => {
@@ -315,7 +318,7 @@ export function TracesView({
                 const scope = resolveScope.current;
                 if (scope) resolveMutation.mutate({ id, scope });
               }}
-              resolving={resolveMutation.isPending}
+              resolving={resolving}
             />
           </>
         ) : (

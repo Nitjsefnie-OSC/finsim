@@ -31,6 +31,7 @@ import {
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { RESOLVE_MUTATION, useResolving } from "@/features/traces/useResolving";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { PresetPreview } from "@/features/workbench/PresetPreview";
 import {
@@ -472,11 +473,13 @@ export function WorkbenchView({
     },
   });
 
+  const resolving = useResolving(activeTransfer?.transactionId);
   const resolveMutation = useMutation({
+    mutationKey: RESOLVE_MUTATION,
     networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
-    mutationFn: (txId: string) => api.resolveTransfer(txId),
-    onSuccess: (tx, _txId, context) => {
+    mutationFn: ({ id }: { id: string }) => api.resolveTransfer(id),
+    onSuccess: (tx, _variables, context) => {
       if (!context?.isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
         return;
@@ -486,7 +489,7 @@ export function WorkbenchView({
       refreshAll();
       showToast(...resolveOutcome(tx));
     },
-    onError: (err, _txId, context) => {
+    onError: (err, _variables, context) => {
       if (!context?.isSameScope()) return;
       handleMutationError(err, "Resolve failed");
     },
@@ -1037,8 +1040,8 @@ export function WorkbenchView({
           mode={mode}
           transfer={activeTransfer}
           traceQuery={traceQuery}
-          onResolve={(id) => resolveMutation.mutate(id)}
-          resolving={resolveMutation.isPending}
+          onResolve={(id) => resolveMutation.mutate({ id })}
+          resolving={resolving}
         />
       ) : (
         <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-800">

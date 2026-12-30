@@ -26,6 +26,7 @@ import type {
 import { formatElapsed, formatVirtualTimestampCompact } from "@/components/clock/virtualClockUtils";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
+import { UnknownEvidence } from "@/features/traces/UnknownEvidence";
 import type { TraceQuery } from "@/features/traces/useTransferTrace";
 import { buildTraceCliCommand, cn, formatMoney, formatTimestamp } from "@/lib/utils";
 
@@ -379,37 +380,13 @@ export function TraceWaterfall({
         traceEvents={trace?.events}
       />
 
-      {/* ADR 0001 UNKNOWN Reconciliation Banner */}
-      {transfer.state === "UNKNOWN" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-            <div className="space-y-0.5 text-xs">
-              <p className="font-semibold text-amber-800 dark:text-amber-200">
-                Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)
-              </p>
-              <p className="text-amber-800 dark:text-amber-300/90">
-                Pending action:{" "}
-                <span className="font-mono font-semibold">
-                  {transfer.pendingAction}
-                </span>
-                . Run ADR 0001 resolution to query participants for ground truth.
-              </p>
-            </div>
-          </div>
-          {onResolve && (
-            <button
-              type="button"
-              disabled={resolving}
-              onClick={() => onResolve(transfer.transactionId)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition motion-reduce:transition-none hover:bg-amber-400 disabled:opacity-50"
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", resolving && "animate-spin motion-reduce:animate-none")} />
-              {resolving ? "Resolving..." : "Resolve Transfer"}
-            </button>
-          )}
-        </div>
-      )}
+      <UnknownEvidence
+        mode={mode}
+        transfer={transfer}
+        events={trace?.events}
+        onResolve={onResolve}
+        resolving={resolving}
+      />
 
       {/* Trace Timeline Waterfall */}
       <div className="space-y-1.5">
