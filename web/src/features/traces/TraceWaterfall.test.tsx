@@ -10,6 +10,9 @@ import { TraceWaterfall } from "./TraceWaterfall";
 
 const unknownTransfer: TransferResponse = {
   transactionId: "tx-unknown",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "UNKNOWN",
   currentStage: "CREDIT_LEG",
   reasonCode: null,
@@ -59,6 +62,18 @@ afterEach(() => {
 });
 
 describe("TraceWaterfall", () => {
+  it("shows a trace event without a stage, which the contract allows", () => {
+    const events = trace.events.map(({ stage: _stage, ...event }) => event);
+    renderWithProviders(
+      <TraceWaterfall mode="live" transfer={unknownTransfer} traceQuery={loadedTrace({ ...trace, events })} />,
+    );
+
+    expect(screen.getByText("bank-b", { selector: "strong" }).parentElement).toHaveTextContent(/^→ bank-b$/);
+    expect(screen.getByText("UNKNOWN", { selector: "strong" }).parentElement).toHaveTextContent(
+      /^IN_PROGRESS → UNKNOWN$/,
+    );
+  });
+
   it("shows lifecycle, UNKNOWN guidance, and the resolve action", async () => {
     const user = userEvent.setup();
     const onResolve = vi.fn();

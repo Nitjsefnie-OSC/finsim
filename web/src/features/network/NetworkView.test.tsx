@@ -75,6 +75,14 @@ async function open() {
 }
 
 describe("NetworkView", () => {
+  it("marks a capability that only the API has a use for", async () => {
+    registry.institutions[0].capabilities = ["CASH_DISPENSE", "STATUS_QUERY"];
+    await open();
+
+    expect(screen.getByText("CASH_DISPENSE · API only")).toBeInTheDocument();
+    expect(screen.getByText("STATUS_QUERY", { selector: "span" })).toBeInTheDocument();
+  });
+
   it("confirms a registration whose join fails, and retries the join alone", async () => {
     const user = await open();
     api.addNetworkMember.mockRejectedValueOnce(new Error("Join unavailable"));

@@ -623,7 +623,8 @@ function TraceRow({
         <span className="truncate font-mono text-[11px] text-slate-700 dark:text-slate-200">
           {event.kind === "STATE_CHANGE" && (
             <span>
-              {event.stage}: {event.fromState ?? "INIT"} →{" "}
+              {event.stage && `${event.stage}: `}
+              {event.fromState ?? "INIT"} →{" "}
               <strong>{event.toState}</strong>
             </span>
           )}
@@ -635,7 +636,7 @@ function TraceRow({
           )}
           {event.kind === "OUTBOUND_CALL" && (
             <span>
-              {event.stage} → <strong>{event.target}</strong>
+              {event.stage && `${event.stage} `}→ <strong>{event.target}</strong>
             </span>
           )}
           {event.kind === "STAGE" && <span>{event.stage}</span>}

@@ -36,6 +36,9 @@ const refusal = (status: number, code: string, message = code) =>
 
 const transfer: TransferResponse = {
   transactionId: "tx-preset",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "UNKNOWN",
   currentStage: "CREDIT_LEG",
   reasonCode: null,

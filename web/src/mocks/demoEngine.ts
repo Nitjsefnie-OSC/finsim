@@ -2044,7 +2044,7 @@ export const demoEngine = {
         && (!networkId?.trim() || tx.networkId === networkId.trim())
         && (!transferState || tx.state === transferState)
         && (!institutionId?.trim() || tx.from.institutionId === institutionId.trim() || tx.to.institutionId === institutionId.trim()))
-      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)
         || b.transactionId.localeCompare(a.transactionId));
     return {
       items: matches.slice(offset, offset + limit).map(({ stageHistory: _stages, ...summary }) => summary),

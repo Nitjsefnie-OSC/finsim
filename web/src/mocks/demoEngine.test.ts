@@ -356,8 +356,10 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     expect(adv2.virtualNow).toBe("2026-01-02T00:00:00.000Z");
 
     // Rejects both, neither, zero duration, and backward advanceTo
+    // @ts-expect-error neither field
     expect(() => demoEngine.advanceClock({})).toThrowError(DemoApiError);
     expect(() =>
+      // @ts-expect-error both fields
       demoEngine.advanceClock({ advanceBy: "PT1H", advanceTo: "2026-01-03T00:00:00Z" }),
     ).toThrowError(DemoApiError);
     expect(() => demoEngine.advanceClock({ advanceBy: "PT0S" })).toThrowError(DemoApiError);
