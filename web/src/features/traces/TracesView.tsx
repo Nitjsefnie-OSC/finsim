@@ -26,6 +26,8 @@ interface TracesViewProps {
   selected: TransferResponse | null;
   onSelect: (tx: TransferResponse) => void;
   onUpdate: (tx: TransferResponse) => void;
+  /** Takes the result of a Resolve that ended after this view was left. */
+  onLeftResolve?: (tx: TransferResponse) => void;
 
   onOpenLiveAuth?: () => void;
 }
@@ -44,6 +46,7 @@ export function TracesView({
   selected,
   onSelect,
   onUpdate,
+  onLeftResolve,
 
   onOpenLiveAuth,
 }: TracesViewProps) {
@@ -75,6 +78,10 @@ export function TracesView({
     setResolveErrorState(null);
     setDetailStale(false);
   }, [selectedId, mode, apiBaseUrl, networkId]);
+  // A Resolve started in the Workbench can replace the transfer while a refresh of it runs.
+  useLayoutEffect(() => {
+    detailRefreshVersion.current += 1;
+  }, [selected]);
   const selectTransfer = async (id: string) => {
     const request = ++selectionRequest.current;
     setLookupError(null);
@@ -119,13 +126,16 @@ export function TracesView({
   const resolveMutation = useMutation({
     mutationKey: RESOLVE_MUTATION,
     networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ onLeftResolve }),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
-    onSuccess: (tx, { id, scope }) => {
+    onSuccess: (tx, { id, scope }, context) => {
       if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
         detailRefreshVersion.current += 1;
         setResolveErrorState(null);
         onUpdate(tx);
         showToast(...resolveOutcome(tx));
+      } else {
+        context?.onLeftResolve?.(tx);
       }
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });

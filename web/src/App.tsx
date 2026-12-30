@@ -38,6 +38,7 @@ import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 import { PUBLIC_SITE_URL } from "@/lib/siteUrl";
 import {
   buildCockpitSearch,
@@ -251,6 +252,17 @@ function AppShell({
   };
   const openTransferInScope = (tx: TransferResponse) => {
     if (isCurrentScope()) openTransfer(tx);
+  };
+  const activeTransferIdRef = useRef(activeTransfer?.transactionId);
+  useLayoutEffect(() => {
+    activeTransferIdRef.current = activeTransfer?.transactionId;
+  }, [activeTransfer]);
+  // A Resolve can end after its view was left. The view that is open now shows the same transfer.
+  const finishLeftResolve = (tx: TransferResponse) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== tx.transactionId) return;
+    upsertTransfer(tx);
+    queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
+    showToast(...resolveOutcome(tx));
   };
 
   useEffect(() => {
@@ -645,6 +657,7 @@ function AppShell({
               networkId={networkId}
               activeTransfer={activeTransfer}
               onTransferCreated={upsertTransferInScope}
+              onLeftResolve={finishLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
             />
@@ -656,6 +669,7 @@ function AppShell({
               selected={activeTransfer}
               onSelect={openTransferInScope}
               onUpdate={openTransferInScope}
+              onLeftResolve={finishLeftResolve}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />

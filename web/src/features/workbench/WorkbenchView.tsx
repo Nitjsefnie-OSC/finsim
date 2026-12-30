@@ -98,6 +98,8 @@ interface WorkbenchViewProps {
   networkId: string;
   activeTransfer: TransferResponse | null;
   onTransferCreated: (tx: TransferResponse) => void;
+  /** Takes the result of a Resolve that ended after this view was left. */
+  onLeftResolve?: (tx: TransferResponse) => void;
   onOpenLiveAuth?: () => void;
   scopeEpoch?: number;
 }
@@ -107,6 +109,7 @@ export function WorkbenchView({
   networkId,
   activeTransfer,
   onTransferCreated,
+  onLeftResolve,
   onOpenLiveAuth,
   scopeEpoch = 0,
 }: WorkbenchViewProps) {
@@ -477,11 +480,12 @@ export function WorkbenchView({
   const resolveMutation = useMutation({
     mutationKey: RESOLVE_MUTATION,
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ isSameScope: captureScope() }),
+    onMutate: () => ({ isSameScope: captureScope(), onLeftResolve }),
     mutationFn: ({ id }: { id: string }) => api.resolveTransfer(id),
     onSuccess: (tx, _variables, context) => {
       if (!context?.isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        context?.onLeftResolve?.(tx);
         return;
       }
       setErrorState(null);

@@ -11,6 +11,7 @@ const { api, workbench } = vi.hoisted(() => ({
   api: { listNetworks: vi.fn(), checkHealth: vi.fn(), getTransfer: vi.fn() },
   workbench: {
     onTransferCreated: null as null | ((tx: TransferResponse) => void),
+    onLeftResolve: null as null | ((tx: TransferResponse) => void),
   },
 }));
 
@@ -28,13 +29,16 @@ vi.mock("@/features/workbench/WorkbenchView", () => ({
     mode,
     activeTransfer,
     onTransferCreated,
+    onLeftResolve,
   }: {
     mode: string;
     activeTransfer: TransferResponse | null;
     onTransferCreated: (tx: TransferResponse) => void;
+    onLeftResolve: (tx: TransferResponse) => void;
   }) => {
     // Keep the callback from the latest render so tests can deliver a result as an in-flight send would.
     workbench.onTransferCreated = onTransferCreated;
+    workbench.onLeftResolve = onLeftResolve;
     return (
       <div data-testid="workbench-state" data-mode={mode}>
         {activeTransfer?.transactionId ?? "no-active-transfer"}
@@ -419,6 +423,31 @@ describe("App shell", () => {
     await user.click(screen.getByRole("button", { name: "Reset" }));
     act(() => sentBeforeReset({ ...savedTransfer, transactionId: "tx-late-before-reset" }));
     expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
+  });
+
+  it("takes a Resolve of a left view only while its transfer is selected in the same scope", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?tab=workbench&mode=demo&network=sandbox");
+    renderWithProviders(<App />);
+    const select = (transactionId: string) =>
+      act(() => workbench.onTransferCreated!({ ...savedTransfer, transactionId, state: "UNKNOWN" }));
+    const toast = () => screen.queryByText("Transfer tx-restored resolved (COMPLETED)");
+
+    select("tx-restored");
+    const finish = workbench.onLeftResolve!;
+    select("tx-other");
+    act(() => finish(savedTransfer));
+    expect(screen.getByTestId("workbench-state")).toHaveTextContent("tx-other");
+    expect(toast()).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer"));
+    select("tx-restored");
+    act(() => finish(savedTransfer));
+    expect(toast()).not.toBeInTheDocument();
+
+    act(() => workbench.onLeftResolve!(savedTransfer));
+    expect(toast()).toBeInTheDocument();
   });
 
   it("lets invalid-network fallback take precedence over deep-linked transaction restoration", async () => {
