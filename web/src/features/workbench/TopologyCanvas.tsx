@@ -119,7 +119,8 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
       <button
         type="button"
         onClick={() => onQuickToggleTimeout(institution.id)}
-        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+        // React Flow turns pointer events off for a node that can't be dragged or selected.
+        className="nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
         title={
           faults.some((fault) => fault.type === "TIMEOUT")
             ? "Click to clear TIMEOUT fault"
