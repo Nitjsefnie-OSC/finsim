@@ -55,6 +55,28 @@ jobs:
       - name: Verify missing Cockpit bundles are not immutable SPA fallback
         run: python3 scripts/check-edge-cockpit-assets.py
 
+  java-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if the Java image builds changed
+        id: image-changes
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | grep -qE '^((finsim-api|samples/(bank|atm)-java)/Dockerfile|\.dockerignore|scripts/check-java-image-sources\.py|\.github/workflows/ci\.yml)$'; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_docker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify the Java images ignore JARs left in the checkout
+        if: steps.image-changes.outputs.run_docker == 'true'
+        run: python3 scripts/check-java-image-sources.py
+
   lint-contract:
     runs-on: ubuntu-latest
     steps:
