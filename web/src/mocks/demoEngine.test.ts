@@ -1261,7 +1261,32 @@ describe("Issue #339: preserve rejected leg evidence on RESPONSE_LOST_AFTER_PROC
 
       const resolved = demoEngine.resolveTransfer(tx.transactionId);
       const events = demoEngine.getTrace(tx.transactionId).events;
-      const calls = events.filter((e) => e.kind === "OUTBOUND_CALL" && e.target === target);
+      const allCalls = events.filter((e) => e.kind === "OUTBOUND_CALL");
+      const summarize = (e: (typeof allCalls)[number]) => {
+        const reqObj = e.request as { method?: string; reversalOf?: string } | undefined;
+        return {
+          stage: e.stage,
+          target: e.target,
+          method: reqObj?.method ?? "POST",
+          isReversal: reqObj?.reversalOf === tx.transactionId,
+        };
+      };
+
+      if (stage === "DEBIT") {
+        expect(allCalls.map(summarize)).toEqual([
+          { stage: "DEBIT_LEG", target: "bank-a", method: "POST", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-a", method: "GET", isReversal: false },
+        ]);
+      } else {
+        expect(allCalls.map(summarize)).toEqual([
+          { stage: "DEBIT_LEG", target: "bank-a", method: "POST", isReversal: false },
+          { stage: "CREDIT_LEG", target: "bank-b", method: "POST", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-a", method: "GET", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-b", method: "GET", isReversal: false },
+          { stage: "REVERSAL", target: "bank-a", method: "POST", isReversal: true },
+        ]);
+      }
+      const calls = allCalls.filter((e) => e.target === target);
 
       expect(calls).toHaveLength(2); // original attempt and status lookup
       expect(calls[1].response).toMatchObject({
@@ -1321,8 +1346,9 @@ describe("Issue #339: preserve rejected leg evidence on RESPONSE_LOST_AFTER_PROC
     const resolved = demoEngine.resolveTransfer(tx.transactionId);
     const debitCalls = demoEngine
       .getTrace(tx.transactionId)
-      .events.filter((e) => e.kind === "OUTBOUND_CALL" && e.target === "bank-a");
+      .events.filter((e) => e.kind === "OUTBOUND_CALL");
     expect(debitCalls).toHaveLength(2);
+    expect(debitCalls.map((e) => e.target)).toEqual(["bank-a", "bank-a"]);
     expect(debitCalls[1].response).toMatchObject({ status: 404, code: "LEG_NOT_FOUND" });
     expect(resolved).toMatchObject({
       state: "REJECTED",
@@ -1390,5 +1416,33 @@ describe("Issue #339: preserve rejected leg evidence on RESPONSE_LOST_AFTER_PROC
     resetDemoEngine();
     expect(demoEngine.listTransfers().items).toHaveLength(0);
     expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+
+    // Reusing the same Demo transactionId after reset must not inherit prior rejected-leg evidence.
+    demoEngine.addFault({
+      target: "bank-b",
+      stage: "CREDIT",
+      type: "TIMEOUT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      probability: 1,
+      times: 1,
+    });
+    const freshTx = demoEngine.createTransfer("sandbox", "post-reset-reuse", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "POST-RESET",
+    });
+    expect(freshTx.transactionId).toBe(tx.transactionId);
+    expect(freshTx.state).toBe("UNKNOWN");
+
+    const freshResolved = demoEngine.resolveTransfer(freshTx.transactionId);
+    expect(freshResolved).toMatchObject({
+      state: "COMPLETED",
+      pendingAction: "NONE",
+      needsManualReview: false,
+    });
+    expect(freshResolved.reasonCode).toBeNull();
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("600.00");
   });
 });
