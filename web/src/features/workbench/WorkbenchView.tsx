@@ -29,7 +29,7 @@ import {
   generateIdempotencyKey,
 } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
-import { getDemoBalances } from "@/mocks/demoEngine";
+import { getDemoAccounts } from "@/mocks/demoEngine";
 
 interface WorkbenchViewProps {
   mode: ConnectionMode;
@@ -530,7 +530,14 @@ export function WorkbenchView({
 
   const participants = directoryQuery.data?.participants ?? [];
   const faults = faultsQuery.data ?? [];
-  const demoBalances = mode === "demo" ? getDemoBalances() : null;
+  const demoAccounts =
+    mode === "demo"
+      ? Object.fromEntries(
+          Object.entries(getDemoAccounts()).filter(
+            ([, account]) => !account.closed && account.currency === "USD",
+          ),
+        )
+      : null;
 
   return (
     <div className="space-y-4">
@@ -591,16 +598,15 @@ export function WorkbenchView({
             faults={faults}
             activeTransfer={activeTransfer}
             onQuickToggleTimeout={quickToggleTimeout}
-            balances={demoBalances ?? undefined}
-            currency={activeTransfer?.money.currency ?? currency ?? "USD"}
+            demoAccounts={demoAccounts ?? undefined}
           />
 
-          {demoBalances && (
+          {demoAccounts && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
               <span className="font-semibold text-slate-600 dark:text-slate-400">Demo Balances:</span>
-              {Object.entries(demoBalances).map(([acc, bal]) => (
+              {Object.entries(demoAccounts).map(([acc, account]) => (
                 <span key={acc} className="tabular-nums font-mono text-slate-700 dark:text-slate-300">
-                  {acc}: <strong>{formatMoney(bal.toFixed(2), activeTransfer?.money.currency ?? "USD")}</strong>
+                  {acc}: <strong>{formatMoney(account.balance, account.currency)}</strong>
                 </span>
               ))}
             </div>
