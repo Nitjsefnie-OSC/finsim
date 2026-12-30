@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CreateTransferRequest, FaultRuleRequest, TraceEventDto, TransferResponse } from "@/api/types";
+import type { CreateTransferRequest, FaultRuleDto, TraceEventDto, TransferResponse } from "@/api/types";
 import {
   demoEngine,
   resetDemoEngine,
@@ -11,6 +11,7 @@ import {
   setDemoStatusQueryOverride,
 } from "@/mocks/demoEngine";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import decisionTable from "../../../../site/src/app/docs/unknown-reconciliation/page.tsx?raw";
 import sharedFixture from "../../../../contract/fixtures/adr0001-unknown-recovery-cases.json";
 import { TracesView } from "./TracesView";
 import { UnknownEvidence } from "./UnknownEvidence";
@@ -25,7 +26,7 @@ vi.mock("@/api/client", () => ({ createFinSimApi: () => api, getStoredOperatorTo
 beforeEach(() => resetDemoEngine());
 afterEach(() => cleanup());
 
-function send(fault: FaultRuleRequest | null, to = "ACC-2", amount = "100.00"): TransferResponse {
+function send(fault: FaultRuleDto | null, to = "ACC-2", amount = "100.00"): TransferResponse {
   if (fault) demoEngine.addFault(fault);
   const request: CreateTransferRequest = {
     from: { institutionId: "bank-a", accountReference: "ACC-1" },
@@ -47,12 +48,9 @@ function panel(transfer: TransferResponse, events = demoEngine.getTrace(transfer
       .getAllByRole("term")
       .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
   );
-  return {
-    name: region.getAttribute("aria-label"),
-    text: region.textContent,
-    legs,
-    row: new URL(within(region).getByRole<HTMLAnchorElement>("link").href).hash,
-  };
+  const row = new URL(within(region).getByRole<HTMLAnchorElement>("link").href).hash;
+  expect(decisionTable).toContain(`id="${row.slice(1)}"`);
+  return { name: region.getAttribute("aria-label"), text: region.textContent, legs, row };
 }
 
 const UNCERTAIN = "What is known of this transfer";
@@ -94,7 +92,7 @@ describe("the shared recovery cases", () => {
 
   it.each(sharedFixture.cases)("$id: tells the evidence before and after Resolve", ({ id, fault }) => {
     const { before, legs, after, balances, row } = EXPECTED[id];
-    const transfer = send(fault as FaultRuleRequest);
+    const transfer = send(fault as FaultRuleDto);
 
     const uncertain = panel(transfer);
     expect(uncertain).toMatchObject({ name: UNCERTAIN, legs });
@@ -109,11 +107,11 @@ describe("the shared recovery cases", () => {
   });
 });
 
-const LOST_DEBIT: FaultRuleRequest = {
+const LOST_DEBIT: FaultRuleDto = {
   target: "bank-a", type: "TIMEOUT", stage: "DEBIT", behavior: "RESPONSE_LOST_AFTER_PROCESSING", times: 1,
 };
-const LOST_CREDIT: FaultRuleRequest = { ...LOST_DEBIT, target: "bank-b", stage: "CREDIT" };
-const LOST_REVERSAL: FaultRuleRequest = { ...LOST_DEBIT, stage: "REVERSAL" };
+const LOST_CREDIT: FaultRuleDto = { ...LOST_DEBIT, target: "bank-b", stage: "CREDIT" };
+const LOST_REVERSAL: FaultRuleDto = { ...LOST_DEBIT, stage: "REVERSAL" };
 
 describe("answers that settle nothing", () => {
   it("keeps the transfer uncertain when the second check has no answer either", () => {
@@ -164,6 +162,17 @@ describe("refusals and reversals", () => {
       legs: { Debit: "Refused by bank-a (AM04)", Credit: "Not sent" },
       row: "#rejected-debit",
     });
+  });
+
+  it("names the refund of a credit that was refused behind a lost reply", () => {
+    const { transactionId } = send(LOST_CREDIT, "ACC-CLOSED");
+    const resolved = panel(demoEngine.resolveTransfer(transactionId));
+    expect(resolved).toMatchObject({
+      name: RESOLVED,
+      legs: { Debit: "Confirmed by bank-a", Credit: "Refused by bank-b (AC04)", Refund: "Confirmed by bank-a" },
+      row: "#rejected-credit",
+    });
+    expect(resolved?.text).toContain("bank-a:ACC-1 USD 1,000.00, bank-b:ACC-CLOSED USD 0.00");
   });
 
   it("tells a pending refund, then the refund that a check finds", () => {
