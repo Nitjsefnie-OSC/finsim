@@ -46,7 +46,7 @@ async function expectBalances(balances: string[]) {
   const accounts = ["bank-a:ACC-1", "bank-a:ACC-2", "bank-b:ACC-1", "bank-b:ACC-2"];
   for (const [index, key] of accounts.entries()) {
     const [bank, account] = key.split(":");
-    const node = await screen.findByTestId(`node-${bank}`);
+    const node = await screen.findByTestId(`node-bank:${bank}`);
     expect(within(node).getByText(account).parentElement).toHaveTextContent(
       `${account}${balances[index]}`,
     );

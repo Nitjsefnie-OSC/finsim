@@ -158,6 +158,11 @@ function HubNode() {
   );
 }
 
+// Ids of the graph only, so that no institution id can meet the switch's: a registry id has no
+// colon. What an action needs is the institution in the node's data.
+const HUB_NODE_ID = "hub";
+const bankNodeId = (institutionId: string) => `bank:${institutionId}`;
+
 const nodeTypes = {
   bank: BankNode,
   hub: HubNode,
@@ -211,7 +216,7 @@ export function TopologyCanvas({
       activeTransfer?.state === "COMPLETED" || activeTransfer?.state === "REJECTED";
     const builtNodes: Node[] = [
       {
-        id: "finsim-hub",
+        id: HUB_NODE_ID,
         type: "hub",
         position: { x: 280, y: total <= 2 ? 80 : 35 },
         draggable: false,
@@ -245,7 +250,7 @@ export function TopologyCanvas({
         computeParticipantVisualState(inst.id, activeTransfer, isDark);
 
       builtNodes.push({
-        id: inst.id,
+        id: bankNodeId(inst.id),
         type: "bank",
         position: { x, y },
         draggable: false,
@@ -271,10 +276,13 @@ export function TopologyCanvas({
 
       builtEdges.push({
         id: `e-${inst.id}-hub`,
-        source: creditLeg ? "finsim-hub" : inst.id,
+        source: creditLeg ? HUB_NODE_ID : bankNodeId(inst.id),
         sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${participantSide}-src`,
-        target: creditLeg ? inst.id : "finsim-hub",
+        target: creditLeg ? bankNodeId(inst.id) : HUB_NODE_ID,
         targetHandle: creditLeg ? `${participantSide}-tgt` : `hub-${hubSide}-tgt`,
+        ariaLabel: creditLeg
+          ? `Edge from FinSim Switch to ${inst.id}`
+          : `Edge from ${inst.id} to FinSim Switch`,
         animated: !reducedMotion && Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
         label: edgeLabel,
         labelStyle: {
@@ -303,7 +311,7 @@ export function TopologyCanvas({
   }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, reducedMotion]);
 
   // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
-  // like finsim-hub are never reset back to visibility:hidden and drop their edges (#463).
+  // like the hub are never reset back to visibility:hidden and drop their edges (#463).
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
   useEffect(() => {
     setNodes((prev) => {
