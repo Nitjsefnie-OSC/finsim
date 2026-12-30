@@ -299,8 +299,20 @@ function accountKey(inst: string, acc: string): string {
   return `${inst}:${acc}`;
 }
 
-function nowIso(offsetMs = 0): string {
-  return new Date(Date.now() + offsetMs).toISOString();
+/**
+ * Times the events of one operation. Each step adds its simulated latency to `at`, which starts at
+ * the wall clock, or at the transfer's last event when an earlier operation simulated past it.
+ */
+function simulatedTimeline(events: TraceEventDto[]): (ms: number) => {
+  at: string;
+  virtualAt: string;
+} {
+  const last = events[events.length - 1];
+  let atMs = Math.max(Date.now(), last ? Date.parse(last.at) : 0);
+  return (ms) => {
+    atMs += ms;
+    return { at: new Date(atMs).toISOString(), virtualAt: nextVirtualIso(ms) };
+  };
 }
 
 function nextVirtualIso(deltaMs: number): string {
@@ -1578,11 +1590,7 @@ export const demoEngine = {
     const events: TraceEventDto[] = [];
     const stages: TransferResponse["stageHistory"] = [];
 
-    let t = 0;
-    const step = (ms: number) => {
-      t += ms;
-      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
-    };
+    const step = simulatedTimeline(events);
 
     events.push({ ...step(0), kind: "STAGE", stage: "VALIDATION" });
     events.push({
@@ -1595,7 +1603,7 @@ export const demoEngine = {
     stages.push({
       stage: "VALIDATION",
       outcome: "PASSED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Verified members on network '${networkId}'`,
     });
 
@@ -1669,7 +1677,7 @@ export const demoEngine = {
       stages.push({
         stage: "DEBIT_LEG",
         outcome: "UNKNOWN",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Timeout calling ${req.from.institutionId}; reconciliation required`,
       });
       const transfer: TransferResponse = {
@@ -1737,7 +1745,7 @@ export const demoEngine = {
       stages.push({
         stage: "DEBIT_LEG",
         outcome: "REJECTED",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Source rejected debit with ${debitCheck.reasonCode}: ${debitCheck.message}`,
       });
       const transfer: TransferResponse = {
@@ -1788,7 +1796,7 @@ export const demoEngine = {
     stages.push({
       stage: "DEBIT_LEG",
       outcome: "COMPLETED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Debited ${req.money.amount} ${req.money.currency} at ${req.from.institutionId}`,
     });
 
@@ -1854,7 +1862,7 @@ export const demoEngine = {
       stages.push({
         stage: "CREDIT_LEG",
         outcome: "UNKNOWN",
-        at: nowIso(t),
+        at: step(0).at,
         details: lostAckAfterProcessing
           ? `Response lost after ${req.to.institutionId} applied credit; reconciliation will confirm without double-crediting`
           : `Timeout calling ${req.to.institutionId}; debit applied, credit outcome unknown (ADR 0001)`,
@@ -1917,7 +1925,7 @@ export const demoEngine = {
       stages.push({
         stage: "CREDIT_LEG",
         outcome: "REJECTED",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Destination rejected credit with ${creditCheck.reasonCode}: ${creditCheck.message}`,
       });
       const baseTransfer: TransferResponse = {
@@ -1986,7 +1994,7 @@ export const demoEngine = {
     stages.push({
       stage: "CREDIT_LEG",
       outcome: "COMPLETED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Credited ${req.money.amount} ${req.money.currency} at ${req.to.institutionId}`,
     });
 
@@ -2067,11 +2075,7 @@ export const demoEngine = {
 
     const amountScaled = parsePositiveScaledAmount(tx.money.amount);
     const events = state.traces.get(transactionId) ?? [];
-    let t = 0;
-    const step = (ms: number) => {
-      t += ms;
-      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
-    };
+    const step = simulatedTimeline(events);
 
     events.push({ ...step(0), kind: "STAGE", stage: "RESOLUTION" });
 
