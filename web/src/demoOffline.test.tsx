@@ -53,6 +53,7 @@ const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
     async () => {
       await open("workbench");
       await click(/Timeout → UNKNOWN/);
+      await click("Run Preset");
     },
     "Resolve Transfer",
   ],
@@ -61,6 +62,7 @@ const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
     async () => {
       await open("workbench");
       await click(/Timeout → UNKNOWN/);
+      await click("Run Preset");
       cleanup();
       await open("traces");
       await click(/tx-00001/);

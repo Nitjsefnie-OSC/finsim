@@ -19,6 +19,7 @@ import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type {
   ConnectionMode,
   CreateTransferRequest,
+  FaultRuleDto,
   TransferResponse,
 } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -26,6 +27,18 @@ import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
+import { PresetPreview } from "@/features/workbench/PresetPreview";
+import {
+  describeRule,
+  DUPLICATE_DELIVERY,
+  HAPPY_PATH,
+  LOST_ACK,
+  PRESET_FROM,
+  PRESET_TO,
+  rulesInTheWay,
+  TIMEOUT,
+  type WorkbenchPreset,
+} from "@/features/workbench/presets";
 import { TopologyCanvas } from "@/features/workbench/TopologyCanvas";
 import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresentation";
 import {
@@ -35,6 +48,37 @@ import {
 } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { getDemoAccounts } from "@/mocks/demoEngine";
+
+const PRESET_BUTTONS = [
+  {
+    preset: HAPPY_PATH,
+    Icon: CheckCircle2,
+    className:
+      "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300",
+    iconClassName: "text-emerald-600 dark:text-emerald-400",
+  },
+  {
+    preset: TIMEOUT,
+    Icon: Clock,
+    className:
+      "border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300",
+    iconClassName: "text-amber-600 dark:text-amber-400",
+  },
+  {
+    preset: DUPLICATE_DELIVERY,
+    Icon: Copy,
+    className:
+      "border-violet-500/30 bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300",
+    iconClassName: "text-violet-600 dark:text-violet-400",
+  },
+  {
+    preset: LOST_ACK,
+    Icon: ShieldAlert,
+    className:
+      "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300",
+    iconClassName: "text-rose-600 dark:text-rose-400",
+  },
+];
 
 interface WorkbenchViewProps {
   mode: ConnectionMode;
@@ -81,6 +125,9 @@ export function WorkbenchView({
     null,
   );
   const [showGuide, setShowGuide] = useState(false);
+  const [previewed, setPreviewed] = useState<WorkbenchPreset | null>(null);
+  const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [presetRunning, setPresetRunning] = useState(false);
 
   // Monotonic scope version incremented on any mode, origin, network, or parent scopeEpoch change.
   // Captured at mutation/preset initiation so late callbacks cannot leak across scopes even when
@@ -109,6 +156,7 @@ export function WorkbenchView({
     setLastSubmitted(null);
     setHasUnresolvedSubmission(false);
     setErrorState(null);
+    setPreviewed(null);
   }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
   useEffect(() => {
@@ -177,14 +225,6 @@ export function WorkbenchView({
   const refreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
-  };
-
-  const clearAllFaults = async (faultsQueryKey: readonly [string, ConnectionMode, string]) => {
-    const current = faultsQuery.data ?? [];
-    if (current.length > 0) {
-      await api.clearFaults();
-      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
-    }
   };
 
   const submitTransferWithMeta = async (
@@ -406,28 +446,93 @@ export function WorkbenchView({
     }
   };
 
-  const runHappyPathPreset = async () => {
+  const openPreview = (preset: WorkbenchPreset, trigger: HTMLButtonElement) => {
+    previewTriggerRef.current = trigger;
+    setPreviewed(preset);
+    void faultsQuery.refetch();
+  };
+
+  const closePreview = () => {
+    setPreviewed(null);
+    previewTriggerRef.current?.focus();
+  };
+
+  const addPresetRule = async (rule: FaultRuleDto) => {
+    try {
+      return (await api.addFault(rule)).faultId;
+    } catch (err) {
+      const status = (err as { status?: unknown } | null)?.status;
+      if (typeof status === "number" && status < 500) throw err;
+      throw new Error(
+        `${formatMutationError(err, "No answer")}. The rule of this preset may have been added: check Fault Rules.`,
+      );
+    }
+  };
+
+  /** Takes back the rule a preset added. One that its transfer used up, or a Demo reset dropped, is gone. */
+  const removePresetRule = async (rule: FaultRuleDto, faultId: string, isSameScope: () => boolean) => {
+    try {
+      await api.deleteFault(faultId);
+    } catch (err) {
+      const { status, code } = (err ?? {}) as { status?: unknown; code?: unknown };
+      if (status === 404 || code === "DEMO_RESET") return;
+      const reason = formatMutationError(err, "No answer", Boolean(getStoredOperatorToken()));
+      const message = `The rule this preset added (${describeRule(rule)}) may still be active. Remove it in Fault Rules. ${reason}`;
+      showToast(message, "warning");
+      if (!isSameScope()) return;
+      setErrorState((prev) => ({
+        message: prev ? `${prev.message} ${message}` : message,
+        isAuthGuard: Boolean(prev?.isAuthGuard) || isOperatorGuardError(err),
+      }));
+    }
+  };
+
+  const runPreset = async (preset: WorkbenchPreset) => {
     const isSameScope = captureScope();
     const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
+    const { rule } = preset;
+    let ownFaultId: string | undefined;
+    // Read from the server each time: the cached list may lack a rule of another session.
+    const refuseOtherRules = async () => {
+      const others = rulesInTheWay(await api.listFaults(), ownFaultId);
+      if (others.length > 0) {
+        queryClient.invalidateQueries({ queryKey: faultsQueryKey });
+        throw new Error(
+          `No transfer was sent: other fault rules act on these banks (${others.map(describeRule).join(", ")}). Remove them in Fault Rules, or wait until they are used up.`,
+        );
+      }
+    };
+
+    setPreviewed(null);
     setErrorState(null);
+    setPresetRunning(true);
     try {
-      await clearAllFaults(faultsQueryKey);
+      await refuseOtherRules();
       if (!isSameScope()) return;
-      setFromInst("bank-a");
-      setFromAcc("ACC-1");
-      setToInst("bank-b");
-      setToAcc("ACC-2");
-      setAmount("100.00");
+      if (rule) {
+        ownFaultId = await addPresetRule(rule);
+        queryClient.invalidateQueries({ queryKey: faultsQueryKey });
+        if (!isSameScope()) return;
+        await refuseOtherRules();
+        if (!isSameScope()) return;
+      }
+
+      const { amount, reference } = preset;
+      setFromInst(PRESET_FROM.institutionId);
+      setFromAcc(PRESET_FROM.accountReference);
+      setToInst(PRESET_TO.institutionId);
+      setToAcc(PRESET_TO.accountReference);
+      setAmount(amount);
       setCurrency("USD");
-      setReference("HAPPY-PATH");
-      const freshKey = generateIdempotencyKey("happy");
+      setReference(reference);
+      const freshKey = generateIdempotencyKey(preset.keyPrefix);
       setIdempotencyKey(freshKey);
 
       const tx = await api.createTransfer(networkId, freshKey, {
-        from: { institutionId: "bank-a", accountReference: "ACC-1" },
-        to: { institutionId: "bank-b", accountReference: "ACC-2" },
-        money: { amount: "100.00", currency: "USD" },
-        reference: "HAPPY-PATH",
+        from: PRESET_FROM,
+        to: PRESET_TO,
+        money: { amount, currency: "USD" },
+        reference,
       });
       if (!isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
@@ -436,169 +541,24 @@ export function WorkbenchView({
       markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
-      showToast(`Transfer ${tx.transactionId} completed ($100.00)`, "success");
+      showToast(...preset.outcome(tx));
     } catch (err) {
       if (!isSameScope()) return;
       handleMutationError(err, "Preset failed");
+    } finally {
+      if (rule && ownFaultId) {
+        await removePresetRule(rule, ownFaultId, isSameScope);
+        queryClient.invalidateQueries({ queryKey: faultsQueryKey });
+      }
+      setPresetRunning(false);
     }
   };
 
-  const runTimeoutPreset = async () => {
-    const isSameScope = captureScope();
-    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
-    setErrorState(null);
-    try {
-      await clearAllFaults(faultsQueryKey);
-      if (!isSameScope()) return;
-      await api.addFault({
-        target: "bank-b",
-        type: "TIMEOUT",
-        times: 1,
-        probability: 1.0,
-      });
-      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
-      if (!isSameScope()) return;
-
-      setFromInst("bank-a");
-      setFromAcc("ACC-1");
-      setToInst("bank-b");
-      setToAcc("ACC-2");
-      setAmount("50.00");
-      setCurrency("USD");
-      setReference("TIMEOUT-DEMO");
-      const freshKey = generateIdempotencyKey("chaos");
-      setIdempotencyKey(freshKey);
-
-      const tx = await api.createTransfer(networkId, freshKey, {
-        from: { institutionId: "bank-a", accountReference: "ACC-1" },
-        to: { institutionId: "bank-b", accountReference: "ACC-2" },
-        money: { amount: "50.00", currency: "USD" },
-        reference: "TIMEOUT-DEMO",
-      });
-      if (!isSameScope()) {
-        queryClient.invalidateQueries({ queryKey: ["transfers"] });
-        return;
-      }
-      markKeySent(freshKey);
-      onTransferCreated(tx);
-      refreshAll();
-      if (tx.state === "UNKNOWN") {
-        showToast(
-          `Transfer ${tx.transactionId} hit UNKNOWN state (reconciliation required)`,
-          "warning",
-        );
-      } else {
-        showToast(`Transfer ${tx.transactionId} finished with state ${tx.state}`, "info");
-      }
-    } catch (err) {
-      if (!isSameScope()) return;
-      handleMutationError(err, "Scenario failed");
-    }
-  };
-
-  const runDuplicateDeliveryPreset = async () => {
-    const isSameScope = captureScope();
-    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
-    setErrorState(null);
-    try {
-      await clearAllFaults(faultsQueryKey);
-      if (!isSameScope()) return;
-      await api.addFault({
-        target: "bank-b",
-        type: "DUPLICATE_DELIVERY",
-        times: 1,
-        probability: 1.0,
-      });
-      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
-      if (!isSameScope()) return;
-
-      setFromInst("bank-a");
-      setFromAcc("ACC-1");
-      setToInst("bank-b");
-      setToAcc("ACC-2");
-      setAmount("25.00");
-      setCurrency("USD");
-      setReference("DUP-DELIVERY");
-      const freshKey = generateIdempotencyKey("dup");
-      setIdempotencyKey(freshKey);
-
-      const tx = await api.createTransfer(networkId, freshKey, {
-        from: { institutionId: "bank-a", accountReference: "ACC-1" },
-        to: { institutionId: "bank-b", accountReference: "ACC-2" },
-        money: { amount: "25.00", currency: "USD" },
-        reference: "DUP-DELIVERY",
-      });
-      if (!isSameScope()) {
-        queryClient.invalidateQueries({ queryKey: ["transfers"] });
-        return;
-      }
-      markKeySent(freshKey);
-      onTransferCreated(tx);
-      refreshAll();
-      showToast(
-        `Transfer ${tx.transactionId} completed ($25.00) with duplicate delivery verified`,
-        "success",
-      );
-    } catch (err) {
-      if (!isSameScope()) return;
-      handleMutationError(err, "Scenario failed");
-    }
-  };
-
-  const runLostAckAfterProcessingPreset = async () => {
-    const isSameScope = captureScope();
-    const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
-    setErrorState(null);
-    try {
-      await clearAllFaults(faultsQueryKey);
-      if (!isSameScope()) return;
-      await api.addFault({
-        target: "bank-b",
-        type: "TIMEOUT",
-        stage: "CREDIT",
-        behavior: "RESPONSE_LOST_AFTER_PROCESSING",
-        times: 1,
-        probability: 1.0,
-      });
-      queryClient.invalidateQueries({ queryKey: faultsQueryKey });
-      if (!isSameScope()) return;
-
-      setFromInst("bank-a");
-      setFromAcc("ACC-1");
-      setToInst("bank-b");
-      setToAcc("ACC-2");
-      setAmount("50.00");
-      setCurrency("USD");
-      setReference("LOST-ACK-DEMO");
-      const freshKey = generateIdempotencyKey("lostack");
-      setIdempotencyKey(freshKey);
-
-      const tx = await api.createTransfer(networkId, freshKey, {
-        from: { institutionId: "bank-a", accountReference: "ACC-1" },
-        to: { institutionId: "bank-b", accountReference: "ACC-2" },
-        money: { amount: "50.00", currency: "USD" },
-        reference: "LOST-ACK-DEMO",
-      });
-      if (!isSameScope()) {
-        queryClient.invalidateQueries({ queryKey: ["transfers"] });
-        return;
-      }
-      markKeySent(freshKey);
-      onTransferCreated(tx);
-      refreshAll();
-      if (tx.state === "UNKNOWN") {
-        showToast(
-          `Transfer ${tx.transactionId} entered UNKNOWN after lost CREDIT ACK — click Resolve Transfer to confirm without double-crediting`,
-          "warning",
-        );
-      } else {
-        showToast(`Transfer ${tx.transactionId} finished with state ${tx.state}`, "info");
-      }
-    } catch (err) {
-      if (!isSameScope()) return;
-      handleMutationError(err, "Scenario failed");
-    }
-  };
+  const submissionPending =
+    presetRunning ||
+    transferMutation.isPending ||
+    replayMutation.isPending ||
+    conflictMutation.isPending;
 
   const participants = directoryQuery.data?.participants ?? [];
   const faults = faultsQuery.data ?? [];
@@ -626,44 +586,36 @@ export function WorkbenchView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={runHappyPathPreset}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-                title="Clears active faults & sends $100.00 bank-a -> bank-b"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Happy Path ($100)
-              </button>
-              <button
-                type="button"
-                onClick={runTimeoutPreset}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300"
-                title="Injects 1x TIMEOUT on bank-b & sends $50.00 -> UNKNOWN"
-              >
-                <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                Timeout → UNKNOWN ($50)
-              </button>
-              <button
-                type="button"
-                onClick={runDuplicateDeliveryPreset}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-xs font-semibold text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300"
-                title="Injects 1x DUPLICATE_DELIVERY on bank-b & sends $25.00"
-              >
-                <Copy className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-                Duplicate Delivery ($25)
-              </button>
-              <button
-                type="button"
-                onClick={runLostAckAfterProcessingPreset}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
-                title="Injects stage=CREDIT TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING) on bank-b & sends $50.00 -> UNKNOWN"
-              >
-                <ShieldAlert className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                Lost Ack After Processing ($50)
-              </button>
+              {PRESET_BUTTONS.map(({ preset, Icon, className, iconClassName }) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={submissionPending}
+                  aria-expanded={previewed === preset}
+                  aria-controls={previewed === preset ? "preset-preview" : undefined}
+                  onClick={(e) =>
+                    previewed === preset ? closePreview() : openPreview(preset, e.currentTarget)
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${className}`}
+                >
+                  <Icon className={`h-3.5 w-3.5 ${iconClassName}`} />
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </div>
+
+          {previewed && (
+            <PresetPreview
+              id="preset-preview"
+              key={previewed.label}
+              preset={previewed}
+              faults={faults}
+              busy={submissionPending}
+              onRun={() => runPreset(previewed)}
+              onCancel={closePreview}
+            />
+          )}
 
           <TopologyCanvas
             participants={participants}
@@ -852,11 +804,7 @@ export function WorkbenchView({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={
-                transferMutation.isPending ||
-                replayMutation.isPending ||
-                conflictMutation.isPending
-              }
+              disabled={submissionPending}
               onClick={() =>
                 transferMutation.mutate({
                   idempotencyKey,
@@ -881,9 +829,7 @@ export function WorkbenchView({
                 lastSubmitted.mode !== mode ||
                 lastSubmitted.apiBaseUrl !== apiBaseUrl ||
                 lastSubmitted.networkId !== networkId ||
-                transferMutation.isPending ||
-                replayMutation.isPending ||
-                conflictMutation.isPending
+                submissionPending
               }
               onClick={() => replayMutation.mutate()}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
@@ -900,12 +846,7 @@ export function WorkbenchView({
             </button>
             <button
               type="button"
-              disabled={
-                !sentKeys.has(idempotencyKey) ||
-                transferMutation.isPending ||
-                replayMutation.isPending ||
-                conflictMutation.isPending
-              }
+              disabled={!sentKeys.has(idempotencyKey) || submissionPending}
               onClick={() => conflictMutation.mutate(idempotencyKey)}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300 disabled:opacity-50"
               title={

@@ -152,6 +152,7 @@ def check_motion(browser, preference, iteration=1):
         wait_for_topology_ready(page)
 
         page.get_by_role("button", name="Timeout → UNKNOWN ($50)").click()
+        page.get_by_role("button", name="Run Preset").click()
         expect(
             page.get_by_text("Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)")
         ).to_be_visible()

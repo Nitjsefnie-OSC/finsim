@@ -6,7 +6,7 @@
 
 ## Choose a path
 
-- **Browser only.** Open [Demo Mode](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) in a fresh tab. Check the mode, choose **Lost Ack After Processing ($50)** once and inspect `UNKNOWN`. Choose **Resolve Transfer**. The recipient stays at $550. Reset only affects the local demo. For a separate $100 experiment, [compare lost requests and lost replies](#recovery-cases).
+- **Browser only.** Open [Demo Mode](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) in a fresh tab. Check the mode, choose **Lost Ack After Processing ($50)**, then **Run Preset** once, and inspect `UNKNOWN`. Choose **Resolve Transfer**. The recipient stays at $550. Reset only affects the local demo. For a separate $100 experiment, [compare lost requests and lost replies](#recovery-cases).
 - **Offline Java scenario.** With Git and JDK 21, skip Docker. [Install the CLI](#cli-setup), then [verify the scenario](#offline-replay).
 - **Local HTTP stack.** Start Compose below, [install the CLI](#cli-setup) and [resolve a lost reply](#local-recovery). Use a private stack with no other test traffic. Other sections are optional exercises.
 
@@ -23,7 +23,7 @@ See [known limitations](known-limitations.md) for differences in balances, repla
 
 ## Compare four timeout cases
 
-Start each run in a fresh [Demo Workbench](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) tab. Confirm **Demo Mode** and **sandbox**. These cases use the standard $100 form. The $50 preset above sends a different payment immediately.
+Start each run in a fresh [Demo Workbench](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) tab. Confirm **Demo Mode** and **sandbox**. These cases use the standard $100 form. The $50 preset above sends a different payment.
 
 1. Open **Fault Rules**. Select **Target Institution** `bank-a` for `DEBIT` or `bank-b` for `CREDIT`. Choose **Fault Type** `TIMEOUT`, the **Workflow Stage** and **Delivery Behavior** from one row below. Set **Times** and **Probability** to 1. Choose **Inject Fault Rule**.
 2. In **Workbench**, send USD 100.00 from `bank-a:ACC-1` to `bank-b:ACC-2` using **Send Transfer**. Save the transaction ID. All four cases enter `UNKNOWN`.

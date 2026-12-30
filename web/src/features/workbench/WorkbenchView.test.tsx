@@ -119,6 +119,7 @@ describe("WorkbenchView workflows", () => {
     const { onTransferCreated } = renderWorkbench();
 
     await user.click(screen.getByRole("button", { name: /Happy Path/ }));
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
     await waitFor(() => expect(api.createTransfer).toHaveBeenCalledOnce());
     expect(api.createTransfer).toHaveBeenCalledWith(
       "sandbox",
@@ -135,6 +136,7 @@ describe("WorkbenchView workflows", () => {
     const { onTransferCreated } = renderWorkbench();
 
     await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
     await screen.findByText(/Outcome uncertain — retries blocked/);
     expect(api.addFault).toHaveBeenCalledWith(
       expect.objectContaining({ target: "bank-b", type: "TIMEOUT", times: 1 }),
@@ -496,6 +498,7 @@ describe("WorkbenchView workflows", () => {
     renderWithProviders(<SwitchHarness />);
 
     await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
     await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
 
     act(() => switchNetwork("other"));
@@ -539,6 +542,7 @@ describe("WorkbenchView workflows", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
     await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
 
     act(() => switchNetwork("other"));

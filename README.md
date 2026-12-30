@@ -11,7 +11,7 @@
 
 > **Status: pre-alpha.** Milestone 1 is complete and Milestone 2 is actively shipping. See the [roadmap](docs/roadmap.md) for planned work.
 
-**Try it now.** Open Demo Mode above. In a fresh tab, choose **Lost Ack After Processing ($50)** once. The recipient has $550 while the transfer is `UNKNOWN`. Choose **Resolve Transfer**. The transfer should complete with the same $550.
+**Try it now.** Open Demo Mode above. In a fresh tab, choose **Lost Ack After Processing ($50)**, then **Run Preset** once. The recipient has $550 while the transfer is `UNKNOWN`. Choose **Resolve Transfer**. The transfer should complete with the same $550.
 
 [Compare four timeout cases](docs/quickstart.md#recovery-cases) · [Local and offline walkthrough](docs/quickstart.md) · [Known limitations](docs/known-limitations.md)
 
