@@ -129,6 +129,19 @@ describe("App shell", () => {
     expect(screen.getByText("Unreachable")).toBeInTheDocument();
   });
 
+  it.each(["Cancel", "Apply"])("puts the focus back on the Live API trigger after %s", async (name) => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?mode=live");
+    renderWithProviders(<App />);
+    const trigger = await screen.findByRole("button", { name: /Configure Live API connection/ });
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it("persists the selected theme", async () => {
     const user = userEvent.setup();
     renderWithProviders(<App />);

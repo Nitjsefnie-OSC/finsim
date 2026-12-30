@@ -135,7 +135,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
   };
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="lg:relative" ref={containerRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -188,7 +188,8 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
         <div
           role="dialog"
           aria-label="Virtual Clock Controls"
-          className="absolute right-0 top-full z-50 mt-1.5 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          // Below lg the panel is placed in the page header, which spans the viewport; the trigger may not.
+          className="absolute inset-x-4 top-full z-50 ml-auto mt-1.5 max-w-96 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900 lg:left-0 lg:right-auto lg:w-96"
         >
           <div className="mb-2.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5">
