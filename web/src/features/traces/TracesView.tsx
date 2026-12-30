@@ -181,14 +181,14 @@ export function TracesView({
           <button
             type="submit"
             aria-label="Search transfer"
-            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
           >
             <Search className="h-3.5 w-3.5" />
           </button>
         </form>
 
         {lookupError && (
-          <p className="font-mono text-xs text-rose-500">{lookupError}</p>
+          <p className="font-mono text-xs text-rose-700 dark:text-rose-500">{lookupError}</p>
         )}
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -278,7 +278,7 @@ export function TracesView({
             {detailStale && (
               <div
                 role="status"
-                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-800 dark:text-amber-300"
               >
                 Could not refresh {selected.transactionId}. The details below may be out of date.
               </div>

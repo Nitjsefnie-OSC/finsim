@@ -71,7 +71,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
               <span
                 key={type}
                 title={`${count} ${type} fault${count === 1 ? "" : "s"}`}
-                className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300"
+                className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-800 dark:text-rose-300"
               >
                 <ShieldAlert className="h-3 w-3" />
                 {type}
@@ -84,13 +84,13 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
               className={cn(
                 "inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
                 pill.variant === "success" &&
-                  "border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                  "border border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
                 pill.variant === "warning" &&
-                  "border border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                  "border border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
                 pill.variant === "error" &&
-                  "border border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                  "border border-rose-500/30 bg-rose-500/15 text-rose-800 dark:text-rose-300",
                 pill.variant === "info" &&
-                  "border border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                  "border border-sky-500/30 bg-sky-500/15 text-sky-800 dark:text-sky-300",
               )}
             >
               {pill.text}

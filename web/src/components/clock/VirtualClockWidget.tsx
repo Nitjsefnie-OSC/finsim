@@ -166,7 +166,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
               : "Syncing..."}
         </span>
         {offsetLabel && (
-          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
             {offsetLabel}
           </span>
         )}
@@ -233,7 +233,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-600 dark:text-slate-400">controls</span>
               {isReadOnlyProd ? (
-                <span className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                   <Lock className="h-3 w-3" />
                   Read-Only (Prod Guard)
                 </span>
@@ -333,7 +333,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
               <button
                 type="submit"
                 disabled={!canMutate}
-                className="rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+                className="rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
               >
                 {advanceMutation.isPending ? "Advancing..." : "Advance"}
               </button>

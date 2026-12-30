@@ -54,14 +54,14 @@ const PRESET_BUTTONS = [
     preset: HAPPY_PATH,
     Icon: CheckCircle2,
     className:
-      "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300",
+      "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300",
     iconClassName: "text-emerald-600 dark:text-emerald-400",
   },
   {
     preset: TIMEOUT,
     Icon: Clock,
     className:
-      "border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300",
+      "border-amber-500/30 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300",
     iconClassName: "text-amber-600 dark:text-amber-400",
   },
   {
@@ -75,7 +75,7 @@ const PRESET_BUTTONS = [
     preset: LOST_ACK,
     Icon: ShieldAlert,
     className:
-      "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300",
+      "border-rose-500/30 bg-rose-500/10 text-rose-800 hover:bg-rose-500/20 dark:text-rose-300",
     iconClassName: "text-rose-600 dark:text-rose-400",
   },
 ];
@@ -761,7 +761,7 @@ export function WorkbenchView({
                   <button
                     type="button"
                     onClick={() => setIdempotencyKey(generateIdempotencyKey("tx"))}
-                    className="text-signal-600 hover:text-signal-500 dark:text-signal-400 dark:hover:text-signal-300"
+                    className="text-signal-600 hover:text-signal-700 dark:text-signal-400 dark:hover:text-signal-300"
                     title="Generate new key"
                     aria-label="Generate new idempotency key"
                   >
@@ -779,7 +779,7 @@ export function WorkbenchView({
             </div>
 
             {faults.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-300">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-800 dark:text-rose-300">
                 <ShieldAlert className="h-3.5 w-3.5" />
                 <span>Active faults:</span>
                 {faults.map((f) => (
@@ -816,7 +816,7 @@ export function WorkbenchView({
                   },
                 })
               }
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               {transferMutation.isPending ? "Orchestrating..." : "Send Transfer"}
@@ -848,7 +848,7 @@ export function WorkbenchView({
               type="button"
               disabled={!sentKeys.has(idempotencyKey) || submissionPending}
               onClick={() => conflictMutation.mutate(idempotencyKey)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-300 disabled:opacity-50"
               title={
                 sentKeys.has(idempotencyKey)
                   ? "Re-submit active Idempotency-Key with modified reference to trigger 409 IDEMPOTENCY_CONFLICT"
@@ -891,7 +891,7 @@ export function WorkbenchView({
         <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-800">
           <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
             Send a transfer or select a preset above (e.g.{" "}
-            <span className="font-semibold text-amber-600 dark:text-amber-400">
+            <span className="font-semibold text-amber-800 dark:text-amber-400">
               Timeout → UNKNOWN
             </span>
             ) to observe execution traces and ADR 0001 forward-recovery.

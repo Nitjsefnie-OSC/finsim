@@ -159,7 +159,7 @@ export function LiveApiControl({
             className={cn(
               "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
               guardState.tokenRejected
-                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                 : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
             )}
           >
@@ -317,7 +317,7 @@ export function LiveApiControl({
             <button
               type="button"
               onClick={onDisconnect}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-800 hover:bg-rose-500/10 dark:text-rose-400"
               title="Switch to Demo Mode and clear session Operator Token"
             >
               <LogOut className="h-3 w-3" />
@@ -328,13 +328,13 @@ export function LiveApiControl({
               <button
                 type="button"
                 onClick={closeAndRestoreFocus}
-                className="rounded-md px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                className="rounded-md px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-md bg-signal-600 px-3 py-1 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+                className="inline-flex items-center gap-1 rounded-md bg-signal-600 px-3 py-1 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
               >
                 <Check className="h-3 w-3" />
                 Apply

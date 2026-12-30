@@ -85,11 +85,11 @@ function StateLifecycleStepper({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition motion-reduce:transition-none",
                 status === "completed" &&
-                  "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                  "border border-emerald-500/20 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400",
                 status === "current" &&
-                  "border border-sky-500/30 bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300",
+                  "border border-sky-500/30 bg-sky-500/15 text-sky-800 ring-1 ring-sky-500/30 dark:text-sky-300",
                 status === "upcoming" &&
-                  "border border-transparent bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-600",
+                  "border border-transparent bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400",
               )}
             >
               {status === "completed" && <Check className="h-3 w-3" />}
@@ -106,7 +106,7 @@ function StateLifecycleStepper({
       {traversedUnknown && (
         <div className="flex items-center gap-1.5">
           <span
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300"
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 dark:text-amber-300"
             title="Transfer paused in UNKNOWN for ADR 0001 reconciliation before settling"
           >
             <AlertTriangle className="h-3 w-3" />
@@ -121,13 +121,13 @@ function StateLifecycleStepper({
         className={cn(
           "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition motion-reduce:transition-none",
           terminalState === "COMPLETED" &&
-            "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300",
+            "border border-emerald-500/40 bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-500/20 dark:text-emerald-300",
           terminalState === "UNKNOWN" &&
-            "border border-amber-500/40 bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300",
+            "border border-amber-500/40 bg-amber-500/15 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
           terminalState === "REJECTED" &&
-            "border border-rose-500/40 bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
+            "border border-rose-500/40 bg-rose-500/15 text-rose-800 ring-1 ring-rose-500/20 dark:text-rose-300",
           terminalState === "TERMINAL" &&
-            "border border-transparent bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-600",
+            "border border-transparent bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400",
         )}
       >
         {terminalState === "COMPLETED" && <Check className="h-3 w-3" />}
@@ -305,7 +305,7 @@ export function TraceWaterfall({
             </span>
             <StateBadge state={transfer.state} />
             {transfer.reasonCode && (
-              <span className="rounded bg-rose-500/10 px-2 py-0.5 font-mono text-xs text-rose-600 dark:text-rose-300">
+              <span className="rounded bg-rose-500/10 px-2 py-0.5 font-mono text-xs text-rose-800 dark:text-rose-300">
                 {transfer.reasonCode}
                 {transfer.emittedBy ? ` (${transfer.emittedBy})` : ""}
               </span>
@@ -380,7 +380,7 @@ export function TraceWaterfall({
               <p className="font-semibold text-amber-800 dark:text-amber-200">
                 Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)
               </p>
-              <p className="text-amber-700 dark:text-amber-300/90">
+              <p className="text-amber-800 dark:text-amber-300/90">
                 Pending action:{" "}
                 <span className="font-mono font-semibold">
                   {transfer.pendingAction}
@@ -439,7 +439,7 @@ export function TraceWaterfall({
         {traceQuery.error && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-800 dark:text-amber-300"
           >
             <span>
               Could not fetch trace for {transfer.transactionId}: {traceQuery.error.message}
@@ -485,7 +485,7 @@ export function TraceWaterfall({
               return (
                 <Fragment key={`${ev.at}-${idx}`}>
                   {wait > 0 && (
-                    <p className="flex items-center gap-1.5 bg-amber-500/5 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                    <p className="flex items-center gap-1.5 bg-amber-500/5 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
                       <Clock className="h-3.5 w-3.5 shrink-0" />
                       Waited {formatElapsed(wait) ?? `${wait}ms`} in UNKNOWN before the next step (not
                       participant latency)
@@ -609,9 +609,9 @@ function TraceRow({
           )}
           <span
             className={cn(
-              event.kind === "FAULT_INJECTED" && "text-rose-500",
-              event.kind === "OUTBOUND_CALL" && "text-sky-500",
-              event.kind === "STATE_CHANGE" && "text-emerald-500",
+              event.kind === "FAULT_INJECTED" && "text-rose-700 dark:text-rose-500",
+              event.kind === "OUTBOUND_CALL" && "text-sky-700 dark:text-sky-500",
+              event.kind === "STATE_CHANGE" && "text-emerald-700 dark:text-emerald-500",
               event.kind === "STAGE" && "text-slate-500 dark:text-slate-400",
               isTimeAdvanced && "text-indigo-600 dark:text-indigo-400",
             )}
@@ -628,7 +628,7 @@ function TraceRow({
             </span>
           )}
           {event.kind === "FAULT_INJECTED" && (
-            <span className="inline-flex items-center gap-1 text-rose-500">
+            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-500">
               <ShieldAlert className="h-3.5 w-3.5" />
               {event.target} ({event.faultId})
             </span>

@@ -281,7 +281,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
             }
             addMutation.mutate();
           }}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" />
           Inject Fault Rule
@@ -298,7 +298,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
               type="button"
               disabled={clearAllMutation.isPending}
               onClick={() => clearAllMutation.mutate()}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition hover:bg-rose-500/10 disabled:opacity-50 dark:border-slate-700 dark:text-rose-400"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-rose-800 transition hover:bg-rose-500/10 disabled:opacity-50 dark:border-slate-700 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {clearAllMutation.isPending ? "Clearing..." : "Clear All"}
@@ -339,7 +339,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
                     </td>
                     <td className="py-2.5 pr-3">
                       {f.behavior === "RESPONSE_LOST_AFTER_PROCESSING" ? (
-                        <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                        <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 dark:text-rose-300">
                           RESPONSE_LOST_AFTER_PROCESSING
                         </span>
                       ) : (
@@ -358,7 +358,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
                       <button
                         type="button"
                         onClick={() => f.faultId && deleteMutation.mutate(f.faultId)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-rose-500 hover:bg-rose-500/10 dark:border-slate-700"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-rose-800 hover:bg-rose-500/10 dark:border-slate-700 dark:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Remove
