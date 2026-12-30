@@ -560,7 +560,8 @@ function AppShell({
               <LiveApiControl
                 apiBaseUrl={apiBaseUrl}
                 operatorToken={operatorToken}
-                isHealthy={healthQuery.data === true}
+                isHealthy={healthQuery.isSuccess}
+                connectionProblem={healthQuery.error?.message}
                 guardState={guardState}
                 isOpen={isUrlPopoverOpen}
                 focusTokenOnOpen={focusTokenOnOpen}

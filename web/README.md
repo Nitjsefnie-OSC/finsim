@@ -58,7 +58,7 @@ Use the [standard $100 Demo form](../docs/quickstart.md#recovery-cases) in a fre
    docker compose up -d
    ```
 2. Run `npm run dev` inside `web/` and switch the top-bar toggle from **Demo Mode** to **Live API** (or configure the runtime **Live API Base URL** and optional session-only **Operator Token** in the top-bar popover; the token is held in memory / `sessionStorage` only and sent as `Authorization: Bearer <token>`).
-3. Vite proxies `/api/*` and `/actuator/*` to `http://localhost:8080` by default (override via `VITE_API_TARGET`). For hosted deployments, either serve behind the bundled Caddy reverse proxy (`VITE_DEFAULT_MODE=live` and `VITE_API_BASE_URL=""` for same-origin `/api/*`), or set `VITE_API_BASE_URL` / runtime Base URL to your hosted endpoint (with your origin added to `FINSIM_CORS_ALLOWED_ORIGINS`). When guarded endpoints return `401` or `403 ADMIN_DISABLED`, the header surfaces a **Read-Only Mode** badge while read-only directory/trace/clock views stay active.
+3. Vite proxies `/api/*` and `/actuator/*` to `http://localhost:8080` by default (override via `VITE_API_TARGET`). For hosted deployments, either serve behind the bundled Caddy reverse proxy (`VITE_DEFAULT_MODE=live` and `VITE_API_BASE_URL=""` for same-origin `/api/*`), or set `VITE_API_BASE_URL` / runtime Base URL to your hosted endpoint (with your origin added to `FINSIM_CORS_ALLOWED_ORIGINS`). The header shows **Connected** only for a health document with the status `UP`; otherwise the popover says why. An answer that is not the documented one, an HTML page for example, is reported as `INVALID_RESPONSE`. When guarded endpoints return `401` or `403 ADMIN_DISABLED`, the header surfaces a **Read-Only Mode** badge while read-only directory/trace/clock views stay active.
 
 ## Build, Typecheck & Test
 
@@ -106,7 +106,9 @@ Run the commands below from the repository root. `web/Dockerfile` uses `caddy:2-
 
 ```bash
 docker build -t finsim-web ./web
-docker run -p 3000:80 finsim-web
+docker run -p 3000:80 -e FINSIM_API_UPSTREAM=host.docker.internal:8080 --add-host host.docker.internal:host-gateway finsim-web
 ```
+
+`FINSIM_API_UPSTREAM` is the `host:port` that the container proxies `/api/*` and `/actuator/health*` to. The `web` profile of [`docker-compose.yml`](../docker-compose.yml) sets it to `finsim-api:8080`. Without it these paths answer `502 LIVE_API_NOT_CONFIGURED`, and Live mode needs a **Live API Base URL**.
 
 In production, [`docker-compose.prod.yml`](../docker-compose.prod.yml) and [`deploy/caddy/Caddyfile`](../deploy/caddy/Caddyfile) build `finsim-web` with `VITE_DEFAULT_MODE=live` and `VITE_BASE_PATH=/cockpit/`, routing `/api/*`, `/actuator/health*`, `/swagger-ui*` (including `/swagger-ui.html`), and `/v3/api-docs*` to `finsim-api:8080`, `/cockpit/*` to `finsim-web:80`, and the root fallback `handle` to `finsim-site:80`.

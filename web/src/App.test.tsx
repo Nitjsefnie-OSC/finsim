@@ -114,6 +114,21 @@ describe("App shell", () => {
     expect(screen.getByRole("button", { name: "Live API" })).toHaveClass("bg-white");
   });
 
+  it("says in the Live API settings why the API does not count as connected", async () => {
+    const user = userEvent.setup();
+    api.checkHealth.mockRejectedValue(new Error("This site answered, but not as a FinSim API."));
+    window.history.replaceState({}, "", "/?mode=live");
+    renderWithProviders(<App />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /Configure Live API connection/ }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This site answered, but not as a FinSim API.",
+    );
+    expect(screen.getByText("Unreachable")).toBeInTheDocument();
+  });
+
   it("persists the selected theme", async () => {
     const user = userEvent.setup();
     renderWithProviders(<App />);
