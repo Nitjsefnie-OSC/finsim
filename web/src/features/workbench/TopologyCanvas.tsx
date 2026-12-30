@@ -15,6 +15,7 @@ import "@xyflow/react/dist/style.css";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
+import type { DemoAccountView } from "@/mocks/demoEngine";
 import {
   computeParticipantVisualState,
   summarizeFaultTypes,
@@ -27,8 +28,7 @@ interface BankNodeData {
   institution: Institution;
   faults: FaultRuleDto[];
   statusPills: StatusPillInfo[];
-  accounts: { acc: string; bal: number }[];
-  currency: string;
+  accounts: { acc: string; account: DemoAccountView }[];
   isSource: boolean;
   isDest: boolean;
   hasFault: boolean;
@@ -43,7 +43,6 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
     faults,
     statusPills,
     accounts,
-    currency,
     isSource,
     isDest,
     hasFault,
@@ -106,11 +105,11 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
 
       {accounts.length > 0 && (
         <div className="mt-2 space-y-1 rounded-md border border-slate-200/80 bg-slate-50/90 p-1.5 font-mono text-[10px] dark:border-slate-800 dark:bg-slate-950/80">
-          {accounts.map(({ acc, bal }) => (
+          {accounts.map(({ acc, account }) => (
             <div key={acc} className="flex items-center justify-between">
               <span className="text-slate-500 dark:text-slate-400">{acc}</span>
               <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {formatMoney(bal.toFixed(2), currency)}
+                {formatMoney(account.balance, account.currency)}
               </span>
             </div>
           ))}
@@ -169,8 +168,7 @@ interface TopologyCanvasProps {
   faults: FaultRuleDto[];
   activeTransfer: TransferResponse | null;
   onQuickToggleTimeout: (institutionId: string) => void;
-  balances?: Record<string, number>;
-  currency?: string;
+  demoAccounts?: Record<string, DemoAccountView>;
 }
 
 export function TopologyCanvas({
@@ -178,8 +176,7 @@ export function TopologyCanvas({
   faults,
   activeTransfer,
   onQuickToggleTimeout,
-  balances,
-  currency = "USD",
+  demoAccounts,
 }: TopologyCanvasProps) {
   const reducedMotion = useReducedMotion();
   const [isDark, setIsDark] = useState(() =>
@@ -233,13 +230,13 @@ export function TopologyCanvas({
       const instFaults = faultsByTarget.get(inst.id) ?? [];
       const hasFault = instFaults.length > 0;
 
-      // Extract accounts for this bank if balances provided
-      const accounts: { acc: string; bal: number }[] = [];
-      if (balances) {
+      // Extract accounts for this bank if provided
+      const accounts: BankNodeData["accounts"] = [];
+      if (demoAccounts) {
         const prefix = `${inst.id}:`;
-        for (const [k, v] of Object.entries(balances)) {
+        for (const [k, v] of Object.entries(demoAccounts)) {
           if (k.startsWith(prefix)) {
-            accounts.push({ acc: k.slice(prefix.length), bal: v });
+            accounts.push({ acc: k.slice(prefix.length), account: v });
           }
         }
       }
@@ -257,7 +254,6 @@ export function TopologyCanvas({
           faults: instFaults,
           statusPills,
           accounts,
-          currency,
           isSource,
           isDest,
           hasFault,
@@ -304,7 +300,7 @@ export function TopologyCanvas({
     });
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark, reducedMotion]);
+  }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, reducedMotion]);
 
   // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
   // like finsim-hub are never reset back to visibility:hidden and drop their edges (#463).
@@ -319,7 +315,7 @@ export function TopologyCanvas({
     });
   }, [computedNodes, setNodes]);
 
-  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(balances)}`;
+  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(demoAccounts)}`;
   const hasManyNodes = participants.length > 2;
 
   return (
