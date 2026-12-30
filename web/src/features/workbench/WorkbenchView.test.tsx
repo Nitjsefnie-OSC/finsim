@@ -747,4 +747,57 @@ describe("Issue #351: submit only visible eligible directory targets", () => {
     );
     expect(api.createTransfer).not.toHaveBeenCalled();
   });
+
+  it("aborts a preset and cleans up its own rule when a directory refetch fails with 503 during discovery (#351)", async () => {
+    const user = userEvent.setup();
+    api.listFaults.mockResolvedValue([]);
+    api.addFault.mockResolvedValueOnce({ faultId: "fault-own-1" });
+    api.deleteFault.mockResolvedValueOnce(undefined);
+    api.createTransfer.mockClear();
+
+    const { queryClient } = renderWorkbench();
+    const dirKey = ["directory", "live", "", "sandbox"] as const;
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Timeout → UNKNOWN/ })).toBeEnabled(),
+    );
+
+    // Open preview and click Run Preset; hold the post-addFault listFaults() check open.
+    await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    let releasePostAddCheck!: (rules: { faultId: string; target: string; type: string }[]) => void;
+    api.listFaults
+      .mockResolvedValueOnce([]) // preview refetch
+      .mockResolvedValueOnce([]) // pre-addFault check
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releasePostAddCheck = resolve;
+          }),
+      );
+
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
+    await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
+    await waitFor(() => expect(releasePostAddCheck).toBeDefined());
+
+    // Fail a directory refetch with HTTP 503: cached participants stay in memory, status becomes error.
+    api.getNetworkDirectory.mockRejectedValueOnce(
+      Object.assign(new Error("503 Service Unavailable"), { status: 503 }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: dirKey });
+    });
+    const failedState = queryClient.getQueryState(dirKey);
+    expect(failedState?.status).toBe("error");
+    expect(failedState?.data).toBeDefined();
+
+    // Release delayed discovery: preset must abort on error status and remove only its own rule.
+    act(() => {
+      releasePostAddCheck([{ faultId: "fault-own-1", target: "bank-b", type: "TIMEOUT" }]);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/presets require active bank-a/),
+    );
+    expect(api.createTransfer).not.toHaveBeenCalled();
+    expect(api.deleteFault).toHaveBeenCalledWith("fault-own-1");
+  });
 });

@@ -44,6 +44,7 @@ import { TopologyCanvas } from "@/features/workbench/TopologyCanvas";
 import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresentation";
 import {
   canDispatchTransferTargets,
+  getAuthoritativeQueryData,
   getEligiblePaymentParticipants,
   resolveSelectedId,
 } from "@/lib/directoryTargets";
@@ -280,7 +281,10 @@ export function WorkbenchView({
       return { isSameScope: captureScope() };
     },
     mutationFn: (vars: { idempotencyKey: string; body: CreateTransferRequest }) => {
-      const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+      const latestDirectory = getAuthoritativeQueryData<NetworkDirectory>(
+        queryClient,
+        directoryQueryKey,
+      );
       if (
         !canDispatchTransferTargets(
           latestDirectory,
@@ -415,7 +419,10 @@ export function WorkbenchView({
       fromInstitutionId: string;
       toInstitutionId: string;
     }) => {
-      const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+      const latestDirectory = getAuthoritativeQueryData<NetworkDirectory>(
+        queryClient,
+        directoryQueryKey,
+      );
       if (!canDispatchTransferTargets(latestDirectory, fromInstitutionId, toInstitutionId)) {
         return Promise.reject(
           new Error(
@@ -565,7 +572,10 @@ export function WorkbenchView({
     setPresetRunning(true);
     try {
       const assertPresetBanksAvailable = () => {
-        const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+        const latestDirectory = getAuthoritativeQueryData<NetworkDirectory>(
+          queryClient,
+          directoryQueryKey,
+        );
         if (
           !canDispatchTransferTargets(
             latestDirectory,

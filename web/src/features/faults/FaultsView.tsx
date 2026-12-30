@@ -11,7 +11,7 @@ import type {
   FaultType,
   Institution,
 } from "@/api/types";
-import { resolveSelectedId } from "@/lib/directoryTargets";
+import { getAuthoritativeQueryData, resolveSelectedId } from "@/lib/directoryTargets";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { MutationAlert } from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
@@ -85,7 +85,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   const addMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
     mutationFn: (selectedTarget: string) => {
-      const latest = queryClient.getQueryData<Institution[]>(institutionsQueryKey);
+      const latest = getAuthoritativeQueryData<Institution[]>(queryClient, institutionsQueryKey);
       if (!latest || !selectedTarget || !latest.some((inst) => inst.id === selectedTarget)) {
         return Promise.reject(
           new Error(

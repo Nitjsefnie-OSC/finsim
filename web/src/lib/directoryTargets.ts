@@ -1,9 +1,25 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { Capability, Institution, NetworkDirectory } from "@/api/types";
+
+/**
+ * Returns cached query data only when the query's current state is `success`.
+ * Prevents acting on stale cached data after a failed refetch or while pending.
+ */
+export function getAuthoritativeQueryData<T>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+): T | undefined {
+  const state = queryClient.getQueryState<T>(queryKey);
+  if (!state || state.status !== "success") {
+    return undefined;
+  }
+  return state.data;
+}
 
 export function isActiveParticipant(
   participant: Pick<Institution, "status"> | { status?: string },
 ): boolean {
-  return participant.status === undefined || participant.status === "ACTIVE";
+  return participant.status === "ACTIVE";
 }
 
 export function hasCapability(
