@@ -85,7 +85,31 @@ beforeEach(() => {
   window.sessionStorage.clear();
   api.listNetworks.mockResolvedValue(networksFixture);
   api.checkHealth.mockResolvedValue(true);
-  api.getNetworkDirectory.mockResolvedValue({ networkId: "sandbox", participants: [] });
+  api.getNetworkDirectory.mockResolvedValue({
+    networkId: "sandbox",
+    name: "Sandbox",
+    currencies: ["USD"],
+    participants: [
+      {
+        id: "bank-a",
+        name: "Bank A",
+        type: "BANK",
+        baseUrl: "http://bank-a:9001",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+      {
+        id: "bank-b",
+        name: "Bank B",
+        type: "BANK",
+        baseUrl: "http://bank-b:9002",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+    ],
+  });
   api.listFaults.mockResolvedValue([]);
   api.clearFaults.mockResolvedValue(undefined);
   api.getTrace.mockResolvedValue({ transactionId: "tx-delayed", events: [] });

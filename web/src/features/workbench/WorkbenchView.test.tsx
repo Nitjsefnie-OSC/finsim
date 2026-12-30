@@ -97,7 +97,26 @@ beforeEach(() => {
     networkId: "sandbox",
     name: "Sandbox",
     currencies: ["USD"],
-    participants: [],
+    participants: [
+      {
+        id: "bank-a",
+        name: "Bank A",
+        type: "BANK",
+        baseUrl: "http://bank-a:9001",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+      {
+        id: "bank-b",
+        name: "Bank B",
+        type: "BANK",
+        baseUrl: "http://bank-b:9002",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+    ],
   });
   api.listFaults.mockResolvedValue([]);
   api.getTrace.mockResolvedValue({ transactionId: "tx-happy", events: [] });
@@ -557,5 +576,175 @@ describe("WorkbenchView workflows", () => {
 
     expect(api.createTransfer).not.toHaveBeenCalled();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["faults", "live", ""] });
+  });
+});
+
+describe("Issue #351: submit only visible eligible directory targets", () => {
+  const bank = (id: string, capabilities = ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"]) => ({
+    id,
+    name: `Name of ${id}`,
+    type: "BANK",
+    baseUrl: `http://${id}:9000`,
+    capabilities,
+    status: "ACTIVE",
+    provenance: "SYNTHETIC",
+  });
+
+  const atm = (id: string) => ({
+    id,
+    name: `ATM ${id}`,
+    type: "ATM",
+    baseUrl: `http://${id}:9004`,
+    capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
+    status: "ACTIVE",
+    provenance: "SYNTHETIC",
+  });
+
+  it("derives custom directory targets, disables sample presets, and submits visible selections", async () => {
+    const user = userEvent.setup();
+    api.getNetworkDirectory.mockResolvedValue({
+      networkId: "sandbox",
+      name: "Custom",
+      currencies: ["USD"],
+      participants: [bank("bank-2"), bank("bank-3"), atm("atm-01")],
+    });
+    renderWorkbench();
+
+    const fromSelect = await screen.findByLabelText<HTMLSelectElement>("From Institution");
+    const toSelect = screen.getByLabelText<HTMLSelectElement>("To Institution");
+    await waitFor(() => expect(fromSelect).toBeEnabled());
+
+    expect([...fromSelect.options].map((o) => o.value)).toEqual(["bank-2", "bank-3"]);
+    expect([...toSelect.options].map((o) => o.value)).toEqual(["bank-2", "bank-3"]);
+    expect(fromSelect).toHaveValue("bank-2");
+    expect(toSelect).toHaveValue("bank-3");
+    expect(screen.getByRole("button", { name: /Happy Path/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Timeout → UNKNOWN/ })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    await waitFor(() => expect(api.createTransferWithMeta).toHaveBeenCalledOnce());
+    expect(api.createTransferWithMeta.mock.calls[0]?.[2]).toMatchObject({
+      from: { institutionId: "bank-2" },
+      to: { institutionId: "bank-3" },
+    });
+  });
+
+  it("keeps payment controls disabled on loading, empty, and 503 discovery without sample fallbacks", async () => {
+    // Loading state
+    let resolveLoading!: (value: unknown) => void;
+    api.getNetworkDirectory.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLoading = resolve; }),
+    );
+    const { unmount: unmountLoading } = renderWorkbench();
+    expect(screen.getByLabelText<HTMLSelectElement>("From Institution")).toBeDisabled();
+    expect(screen.getByLabelText<HTMLSelectElement>("From Institution").options[0].textContent).toMatch(
+      /Loading/,
+    );
+    expect(screen.getByRole("button", { name: "Send Transfer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Happy Path/ })).toBeDisabled();
+    resolveLoading({ networkId: "sandbox", name: "Sandbox", currencies: ["USD"], participants: [] });
+    unmountLoading();
+
+    // Empty directory
+    api.getNetworkDirectory.mockResolvedValueOnce({
+      networkId: "sandbox",
+      name: "Empty",
+      currencies: ["USD"],
+      participants: [],
+    });
+    const { unmount: unmountEmpty } = renderWorkbench();
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("From Institution").options[0].textContent).toMatch(
+        /No eligible institutions/,
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Send Transfer" })).toBeDisabled();
+    unmountEmpty();
+
+    // 503 directory error
+    api.getNetworkDirectory.mockRejectedValueOnce(
+      Object.assign(new Error("Service Unavailable"), { status: 503 }),
+    );
+    renderWorkbench();
+    expect(await screen.findByText(/Could not load the active network directory/)).toBeInTheDocument();
+    expect(screen.getByLabelText<HTMLSelectElement>("From Institution")).toBeDisabled();
+    expect(screen.getByLabelText<HTMLSelectElement>("To Institution")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send Transfer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Happy Path/ })).toBeDisabled();
+    expect(api.createTransferWithMeta).not.toHaveBeenCalled();
+  });
+
+  it("updates visible targets on member removal and network switch, and aborts presets if banks disappear", async () => {
+    const user = userEvent.setup();
+    api.getNetworkDirectory.mockImplementation(async (netId: string) =>
+      netId === "other"
+        ? { networkId: "other", name: "Other", currencies: ["USD"], participants: [bank("bank-2"), bank("bank-3")] }
+        : { networkId: "sandbox", name: "Sandbox", currencies: ["USD"], participants: [bank("bank-a"), bank("bank-b")] },
+    );
+    let switchNetwork!: (id: string) => void;
+    function Harness() {
+      const [net, setNet] = useState("sandbox");
+      switchNetwork = setNet;
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={null}
+          onTransferCreated={vi.fn()}
+        />
+      );
+    }
+    const { queryClient } = renderWithProviders(<Harness />);
+    const fromSelect = await screen.findByLabelText<HTMLSelectElement>("From Institution");
+    await waitFor(() => expect(fromSelect).toHaveValue("bank-a"));
+    expect(screen.getByRole("button", { name: /Happy Path/ })).toBeEnabled();
+
+    // Switch network to custom directory
+    act(() => switchNetwork("other"));
+    await waitFor(() => expect(fromSelect).toHaveValue("bank-2"));
+    expect(screen.getByLabelText<HTMLSelectElement>("To Institution")).toHaveValue("bank-3");
+    expect(screen.getByRole("button", { name: /Happy Path/ })).toBeDisabled();
+
+    // Remove bank-2 from cache -> selection shifts cleanly to remaining bank-3
+    act(() => {
+      queryClient.setQueryData(["directory", "live", "", "other"], {
+        networkId: "other",
+        name: "Other",
+        currencies: ["USD"],
+        participants: [bank("bank-3")],
+      });
+    });
+    await waitFor(() => expect(fromSelect).toHaveValue("bank-3"));
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    await waitFor(() => expect(api.createTransferWithMeta).toHaveBeenCalledOnce());
+    expect(api.createTransferWithMeta.mock.calls[0]?.[2]).toMatchObject({
+      from: { institutionId: "bank-3" },
+      to: { institutionId: "bank-3" },
+    });
+
+    // Switch back to sandbox and simulate bank-b vanishing while preset awaits listFaults
+    api.createTransfer.mockClear();
+    act(() => switchNetwork("sandbox"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Timeout → UNKNOWN/ })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    let releaseFaults!: (rules: []) => void;
+    api.listFaults.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseFaults = resolve; }),
+    );
+    await user.click(screen.getByRole("button", { name: "Run Preset" }));
+    await waitFor(() => expect(releaseFaults).toBeDefined());
+    act(() => {
+      queryClient.setQueryData(["directory", "live", "", "sandbox"], {
+        networkId: "sandbox",
+        name: "Sandbox",
+        currencies: ["USD"],
+        participants: [bank("bank-a")],
+      });
+      releaseFaults([]);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/presets require active bank-a/),
+    );
+    expect(api.createTransfer).not.toHaveBeenCalled();
   });
 });

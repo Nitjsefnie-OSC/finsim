@@ -39,7 +39,9 @@ describe("Issue #301: End-to-end Cockpit Demo Mode debit timeout recovery UI flo
 
     // Open Fault Rules tab, add bank-a TIMEOUT DEBIT RESPONSE_LOST_AFTER_PROCESSING (times=1)
     await user.click(screen.getAllByRole("button", { name: /^Fault Rules/ })[0]);
-    await user.selectOptions(await screen.findByLabelText("Target Institution"), "bank-a");
+    const targetSelect = await screen.findByLabelText("Target Institution");
+    await screen.findByRole("option", { name: "bank-a" });
+    await user.selectOptions(targetSelect, "bank-a");
     await user.selectOptions(screen.getByLabelText("Fault Type"), "TIMEOUT");
     await user.selectOptions(screen.getByLabelText("Workflow Stage (optional)"), "DEBIT");
     await user.selectOptions(
@@ -73,7 +75,9 @@ describe("Issue #301: End-to-end Cockpit Demo Mode debit timeout recovery UI flo
     renderWithProviders(<App />);
 
     await user.click(screen.getAllByRole("button", { name: /^Fault Rules/ })[0]);
-    await user.selectOptions(await screen.findByLabelText("Target Institution"), "bank-a");
+    const targetSelect = await screen.findByLabelText("Target Institution");
+    await screen.findByRole("option", { name: "bank-a" });
+    await user.selectOptions(targetSelect, "bank-a");
     await user.selectOptions(screen.getByLabelText("Fault Type"), "TIMEOUT");
     await user.selectOptions(screen.getByLabelText("Workflow Stage (optional)"), "DEBIT");
     await user.selectOptions(screen.getByLabelText("Delivery Behavior"), "BEFORE_PROCESSING");

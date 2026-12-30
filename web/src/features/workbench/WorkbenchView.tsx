@@ -20,6 +20,7 @@ import type {
   ConnectionMode,
   CreateTransferRequest,
   FaultRuleDto,
+  NetworkDirectory,
   TransferResponse,
 } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -41,6 +42,11 @@ import {
 } from "@/features/workbench/presets";
 import { TopologyCanvas } from "@/features/workbench/TopologyCanvas";
 import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresentation";
+import {
+  canDispatchTransferTargets,
+  getEligiblePaymentParticipants,
+  resolveSelectedId,
+} from "@/lib/directoryTargets";
 import {
   buildTransferCliCommand,
   formatMoney,
@@ -101,9 +107,9 @@ export function WorkbenchView({
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [fromInst, setFromInst] = useState("bank-a");
+  const [fromInst, setFromInst] = useState("");
   const [fromAcc, setFromAcc] = useState("ACC-1");
-  const [toInst, setToInst] = useState("bank-b");
+  const [toInst, setToInst] = useState("");
   const [toAcc, setToAcc] = useState("ACC-2");
   const [amount, setAmount] = useState("100.00");
   const [currency, setCurrency] = useState("USD");
@@ -152,6 +158,8 @@ export function WorkbenchView({
   };
 
   useEffect(() => {
+    setFromInst("");
+    setToInst("");
     setSentKeys(new Set());
     setLastSubmitted(null);
     setHasUnresolvedSubmission(false);
@@ -176,12 +184,40 @@ export function WorkbenchView({
     });
   };
 
+  const directoryQueryKey = ["directory", mode, apiBaseUrl, networkId] as const;
+
+  const directoryQuery = useQuery({
+    queryKey: directoryQueryKey,
+    queryFn: () => api.getNetworkDirectory(networkId),
+  });
+
+  const faultsQuery = useQuery({
+    queryKey: ["faults", mode, apiBaseUrl],
+    queryFn: () => api.listFaults(),
+  });
+
+  const directoryReady = directoryQuery.isSuccess && !directoryQuery.isError;
+  const participants = directoryReady ? (directoryQuery.data?.participants ?? []) : [];
+  const { debit: debitEligible, credit: creditEligible } = getEligiblePaymentParticipants(
+    directoryReady ? directoryQuery.data : undefined,
+  );
+  const effectiveFromInst = resolveSelectedId(fromInst, debitEligible);
+  const effectiveToInst = resolveSelectedId(toInst, creditEligible, effectiveFromInst);
+  const hasValidTargets = Boolean(effectiveFromInst && effectiveToInst);
+  const hasPresetBanks =
+    directoryReady &&
+    canDispatchTransferTargets(
+      directoryQuery.data,
+      PRESET_FROM.institutionId,
+      PRESET_TO.institutionId,
+    );
+
   const handleCopyCli = async () => {
     const cmd = buildTransferCliCommand({
       networkId,
-      fromInst,
+      fromInst: effectiveFromInst,
       fromAcc,
-      toInst,
+      toInst: effectiveToInst,
       toAcc,
       amount,
       currency,
@@ -203,24 +239,14 @@ export function WorkbenchView({
     showToast("Copied finsim transfer command to clipboard", "info");
   };
 
+  const traceQuery = useTransferTrace(mode, activeTransfer);
+
   const handleMutationError = (err: unknown, fallback: string) => {
     const isAuthGuard = isOperatorGuardError(err);
     const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
     setErrorState({ message: msg, isAuthGuard });
     showToast(msg, isAuthGuard ? "warning" : "error");
   };
-
-  const directoryQuery = useQuery({
-    queryKey: ["directory", mode, apiBaseUrl, networkId],
-    queryFn: () => api.getNetworkDirectory(networkId),
-  });
-
-  const faultsQuery = useQuery({
-    queryKey: ["faults", mode, apiBaseUrl],
-    queryFn: () => api.listFaults(),
-  });
-
-  const traceQuery = useTransferTrace(mode, activeTransfer);
 
   const refreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
@@ -253,8 +279,23 @@ export function WorkbenchView({
       });
       return { isSameScope: captureScope() };
     },
-    mutationFn: (vars: { idempotencyKey: string; body: CreateTransferRequest }) =>
-      submitTransferWithMeta(networkId, vars.idempotencyKey, vars.body),
+    mutationFn: (vars: { idempotencyKey: string; body: CreateTransferRequest }) => {
+      const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+      if (
+        !canDispatchTransferTargets(
+          latestDirectory,
+          vars.body.from.institutionId,
+          vars.body.to.institutionId,
+        )
+      ) {
+        return Promise.reject(
+          new Error(
+            "Selected institutions are not currently eligible in the active directory. Refresh and select valid participants.",
+          ),
+        );
+      }
+      return submitTransferWithMeta(networkId, vars.idempotencyKey, vars.body);
+    },
     onSuccess: (result, vars, context) => {
       const tx = result.transfer;
       if (!context?.isSameScope()) {
@@ -365,20 +406,36 @@ export function WorkbenchView({
   const conflictMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
-    mutationFn: (usedKey: string) => {
+    mutationFn: ({
+      usedKey,
+      fromInstitutionId,
+      toInstitutionId,
+    }: {
+      usedKey: string;
+      fromInstitutionId: string;
+      toInstitutionId: string;
+    }) => {
+      const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+      if (!canDispatchTransferTargets(latestDirectory, fromInstitutionId, toInstitutionId)) {
+        return Promise.reject(
+          new Error(
+            "Selected institutions are not currently eligible in the active directory. Refresh and select valid participants.",
+          ),
+        );
+      }
       const conflictReference = reference.endsWith("-CONFLICT")
         ? `${reference.slice(0, 130)}-ALT`
         : reference.length > 131
           ? `${reference.slice(0, 131)}-CONFLICT`
           : `${reference}-CONFLICT`;
       return api.createTransfer(networkId, usedKey, {
-        from: { institutionId: fromInst, accountReference: fromAcc },
-        to: { institutionId: toInst, accountReference: toAcc },
+        from: { institutionId: fromInstitutionId, accountReference: fromAcc },
+        to: { institutionId: toInstitutionId, accountReference: toAcc },
         money: { amount, currency },
         reference: conflictReference,
       });
     },
-    onSuccess: (tx, usedKey, context) => {
+    onSuccess: (tx, { usedKey }, context) => {
       if (!context?.isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
         return;
@@ -507,14 +564,31 @@ export function WorkbenchView({
     setErrorState(null);
     setPresetRunning(true);
     try {
+      const assertPresetBanksAvailable = () => {
+        const latestDirectory = queryClient.getQueryData<NetworkDirectory>(directoryQueryKey);
+        if (
+          !canDispatchTransferTargets(
+            latestDirectory,
+            PRESET_FROM.institutionId,
+            PRESET_TO.institutionId,
+          )
+        ) {
+          throw new Error(
+            `No transfer was sent: presets require active ${PRESET_FROM.institutionId} (ACCOUNT_DEBIT) and ${PRESET_TO.institutionId} (ACCOUNT_CREDIT) in ${networkId}.`,
+          );
+        }
+      };
+      assertPresetBanksAvailable();
       await refuseOtherRules();
       if (!isSameScope()) return;
+      assertPresetBanksAvailable();
       if (rule) {
         ownFaultId = await addPresetRule(rule);
         queryClient.invalidateQueries({ queryKey: faultsQueryKey });
         if (!isSameScope()) return;
         await refuseOtherRules();
         if (!isSameScope()) return;
+        assertPresetBanksAvailable();
       }
 
       const { amount, reference } = preset;
@@ -560,8 +634,21 @@ export function WorkbenchView({
     replayMutation.isPending ||
     conflictMutation.isPending;
 
-  const participants = directoryQuery.data?.participants ?? [];
   const faults = faultsQuery.data ?? [];
+  const fromPlaceholder = directoryQuery.isPending
+    ? "Loading participants…"
+    : directoryQuery.isError
+      ? "Directory unavailable"
+      : participants.length === 0
+        ? "No eligible institutions"
+        : "No debit-capable institutions";
+  const toPlaceholder = directoryQuery.isPending
+    ? "Loading participants…"
+    : directoryQuery.isError
+      ? "Directory unavailable"
+      : participants.length === 0
+        ? "No eligible institutions"
+        : "No credit-capable institutions";
   const demoAccounts =
     mode === "demo"
       ? Object.fromEntries(
@@ -590,7 +677,12 @@ export function WorkbenchView({
                 <button
                   key={preset.label}
                   type="button"
-                  disabled={submissionPending}
+                  disabled={submissionPending || !hasPresetBanks}
+                  title={
+                    hasPresetBanks
+                      ? undefined
+                      : `Requires ${PRESET_FROM.institutionId} (ACCOUNT_DEBIT) and ${PRESET_TO.institutionId} (ACCOUNT_CREDIT) in ${networkId}`
+                  }
                   aria-expanded={previewed === preset}
                   aria-controls={previewed === preset ? "preset-preview" : undefined}
                   onClick={(e) =>
@@ -611,7 +703,7 @@ export function WorkbenchView({
               key={previewed.label}
               preset={previewed}
               faults={faults}
-              busy={submissionPending}
+              busy={submissionPending || !hasPresetBanks}
               onRun={() => runPreset(previewed)}
               onCancel={closePreview}
             />
@@ -665,16 +757,19 @@ export function WorkbenchView({
                 <select
                   id="tx-from-inst"
                   name="fromInstitutionId"
-                  value={fromInst}
+                  value={effectiveFromInst}
+                  disabled={debitEligible.length === 0}
                   onChange={(e) => setFromInst(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
                 >
-                  {(participants.length ? participants : [{ id: "bank-a" }, { id: "bank-b" }]).map(
-                    (p) => (
+                  {debitEligible.length === 0 ? (
+                    <option value="">{fromPlaceholder}</option>
+                  ) : (
+                    debitEligible.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.id}
                       </option>
-                    ),
+                    ))
                   )}
                 </select>
               </label>
@@ -696,16 +791,19 @@ export function WorkbenchView({
                 <select
                   id="tx-to-inst"
                   name="toInstitutionId"
-                  value={toInst}
+                  value={effectiveToInst}
+                  disabled={creditEligible.length === 0}
                   onChange={(e) => setToInst(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
                 >
-                  {(participants.length ? participants : [{ id: "bank-a" }, { id: "bank-b" }]).map(
-                    (p) => (
+                  {creditEligible.length === 0 ? (
+                    <option value="">{toPlaceholder}</option>
+                  ) : (
+                    creditEligible.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.id}
                       </option>
-                    ),
+                    ))
                   )}
                 </select>
               </label>
@@ -778,6 +876,20 @@ export function WorkbenchView({
               </div>
             </div>
 
+            {directoryQuery.isError && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400" role="note">
+                Could not load the active network directory. Transfer submission is disabled until
+                discovery succeeds.
+              </p>
+            )}
+
+            {directoryReady && !hasValidTargets && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300" role="note">
+                Select active participants declaring ACCOUNT_DEBIT (source) and ACCOUNT_CREDIT
+                (destination) in {networkId} before sending a transfer.
+              </p>
+            )}
+
             {faults.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-800 dark:text-rose-300">
                 <ShieldAlert className="h-3.5 w-3.5" />
@@ -804,18 +916,19 @@ export function WorkbenchView({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={submissionPending}
-              onClick={() =>
+              disabled={submissionPending || !hasValidTargets}
+              onClick={() => {
+                if (!hasValidTargets) return;
                 transferMutation.mutate({
                   idempotencyKey,
                   body: {
-                    from: { institutionId: fromInst, accountReference: fromAcc },
-                    to: { institutionId: toInst, accountReference: toAcc },
+                    from: { institutionId: effectiveFromInst, accountReference: fromAcc },
+                    to: { institutionId: effectiveToInst, accountReference: toAcc },
                     money: { amount, currency },
                     reference,
                   },
-                })
-              }
+                });
+              }}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
@@ -846,8 +959,15 @@ export function WorkbenchView({
             </button>
             <button
               type="button"
-              disabled={!sentKeys.has(idempotencyKey) || submissionPending}
-              onClick={() => conflictMutation.mutate(idempotencyKey)}
+              disabled={!sentKeys.has(idempotencyKey) || submissionPending || !hasValidTargets}
+              onClick={() => {
+                if (!hasValidTargets) return;
+                conflictMutation.mutate({
+                  usedKey: idempotencyKey,
+                  fromInstitutionId: effectiveFromInst,
+                  toInstitutionId: effectiveToInst,
+                });
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-300 disabled:opacity-50"
               title={
                 sentKeys.has(idempotencyKey)

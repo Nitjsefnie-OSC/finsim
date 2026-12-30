@@ -96,7 +96,31 @@ beforeEach(() => {
   server.rules = [theirs];
   server.sent = 0;
   let nextId = 1;
-  api.getNetworkDirectory.mockResolvedValue({ networkId: "sandbox", participants: [] });
+  api.getNetworkDirectory.mockResolvedValue({
+    networkId: "sandbox",
+    name: "Sandbox",
+    currencies: ["USD"],
+    participants: [
+      {
+        id: "bank-a",
+        name: "Bank A",
+        type: "BANK",
+        baseUrl: "http://bank-a:9001",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+      {
+        id: "bank-b",
+        name: "Bank B",
+        type: "BANK",
+        baseUrl: "http://bank-b:9002",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+    ],
+  });
   api.getTrace.mockResolvedValue({ transactionId: "tx-preset", events: [] });
   api.listFaults.mockImplementation(async () => [...server.rules]);
   api.addFault.mockImplementation(async (rule: FaultRuleDto) => {
