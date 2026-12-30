@@ -54,6 +54,39 @@ test("submits a synthetic transfer and opens its trace", async ({ page }) => {
   await expect(page.getByText(transactionId, { exact: true }).last()).toBeVisible();
 });
 
+test("toggles a quick fault with the mouse and pans the graph beside the button", async ({ page }) => {
+  await page.goto("/?tab=network");
+  await page.getByLabel("Institution ID").fill("bank-c");
+  await page.getByRole("button", { name: "Register Institution" }).click();
+  await expect(page.getByText("members: 3")).toBeVisible();
+  await page.getByRole("button", { name: "Workbench", exact: true }).last().click();
+
+  const nodes = page.locator(".react-flow__node");
+  await expect(nodes).toHaveCount(4);
+  const bank = nodes.filter({ hasText: "bank-a" });
+  const quickFault = bank.getByRole("button");
+  await quickFault.click();
+  await expect(quickFault).toHaveText("Clear TIMEOUT");
+  await quickFault.click();
+  await expect(quickFault).toHaveText("+ Inject TIMEOUT");
+
+  const positions = () =>
+    nodes.evaluateAll((all) =>
+      all.map((node) => {
+        const { x, y } = node.getBoundingClientRect();
+        return { x: Math.round(x), y: Math.round(y) };
+      }),
+    );
+  const before = await positions();
+  const corner = (await bank.boundingBox())!;
+  await page.mouse.move(corner.x + 15, corner.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 55, corner.y + 45, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(positions).toEqual(before.map(({ x, y }) => ({ x: x + 40, y: y + 30 })));
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
+});
+
 test("navigates the mobile drawer and fits the topology", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
