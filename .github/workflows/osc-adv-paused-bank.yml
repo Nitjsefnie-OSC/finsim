@@ -1,0 +1,57 @@
+name: OSC adv paused bank
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Git branch, tag, or 40-character commit SHA to validate'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  paused-bank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_COCKPIT_URL: /cockpit/
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+    - name: Provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "tested_target_ref=${{ inputs.target_ref }}"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
+        if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
+          exit 1
+        fi
+        printf 'checked-out SHA: %s\n' "$checked_out_sha"
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Resolve while the sender's bank is paused
+      run: |
+        ./gradlew -q :finsim-cli:installDist
+        export PATH="$PWD/finsim-cli/build/install/finsim/bin:$PATH"
+        docker compose up -d --wait
+        finsim fault add --target bank-b --type TIMEOUT --stage CREDIT --behavior RESPONSE_LOST_AFTER_PROCESSING --times 1
+        finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference PAUSED --idempotency-key PAUSED-0001 --json | tee t.json || true
+        tx=$(jq -r .transactionId t.json)
+        docker compose pause bank-a
+        finsim trace "$tx" || echo "exit $?"
+        time finsim resolve "$tx" || echo "exit $?"
+        finsim trace "$tx" || echo "exit $?"
+        echo ======== UNPAUSED
+        docker compose unpause bank-a
+        finsim trace "$tx" || echo "exit $?"
+        finsim resolve "$tx" || echo "exit $?"
+        finsim trace "$tx" || echo "exit $?"
+        curl -s http://localhost:9001/sample/accounts; curl -s http://localhost:9002/sample/accounts
