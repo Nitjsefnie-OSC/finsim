@@ -13,10 +13,17 @@ import { useEffect, useRef, useState } from "react";
 import type { ReadOnlyGuardState } from "@/api/readOnlyGuard";
 import { cn } from "@/lib/utils";
 
+const HEALTH = {
+  pending: { label: "Checking", dot: "bg-amber-500 ring-2 ring-amber-500/20" },
+  success: { label: "Connected", dot: "bg-emerald-500 ring-2 ring-emerald-500/20" },
+  error: { label: "Unreachable", dot: "bg-rose-500 ring-2 ring-rose-500/20" },
+};
+
 export interface LiveApiControlProps {
   apiBaseUrl: string;
   operatorToken: string;
-  isHealthy: boolean;
+  /** The last answer of the health check; pending until there is one. */
+  health: keyof typeof HEALTH;
   connectionProblem?: string;
   guardState: ReadOnlyGuardState;
   isOpen: boolean;
@@ -30,7 +37,7 @@ export interface LiveApiControlProps {
 export function LiveApiControl({
   apiBaseUrl,
   operatorToken,
-  isHealthy,
+  health,
   connectionProblem,
   guardState,
   isOpen,
@@ -143,17 +150,8 @@ export function LiveApiControl({
         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800"
         title="Configure Live API Base URL and session Operator Token"
       >
-        <span
-          className={cn(
-            "h-2 w-2 rounded-full",
-            isHealthy
-              ? "bg-emerald-500 ring-2 ring-emerald-500/20"
-              : "bg-rose-500 ring-2 ring-rose-500/20",
-          )}
-        />
-        <span className="font-mono text-[11px]">
-          {isHealthy ? "Connected" : "Unreachable"}
-        </span>
+        <span className={cn("h-2 w-2 rounded-full", HEALTH[health].dot)} />
+        <span className="font-mono text-[11px]">{HEALTH[health].label}</span>
         {hasConfiguredToken && (
           <span
             className={cn(

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferResponse } from "@/api/types";
@@ -130,6 +131,103 @@ describe("App shell", () => {
       "This site answered, but not as a FinSim API.",
     );
     expect(screen.getByText("Unreachable")).toBeInTheDocument();
+  });
+
+  describe("the state of the Live connection", () => {
+    /** Each health check waits until its test answers it. */
+    const answers: { up: () => void; down: () => void }[] = [];
+    const answer = (index: number, how: "up" | "down") =>
+      act(async () => {
+        answers[index][how]();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const trigger = () => screen.getByRole("button", { name: /Configure Live API connection/ });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      answers.length = 0;
+      api.checkHealth.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            answers.push({ up: () => resolve(true), down: () => reject(new Error("No answer.")) });
+          }),
+      );
+      window.history.replaceState({}, "", "/?mode=live");
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      onlineManager.setOnline(true);
+    });
+
+    it.each([
+      ["up", "Connected"],
+      ["down", "Unreachable"],
+    ] as const)("is Checking until the first answer (%s)", async (how, state) => {
+      renderWithProviders(<App />);
+      expect(trigger()).toHaveTextContent("Checking");
+      await answer(0, how);
+      expect(trigger()).toHaveTextContent(state);
+    });
+
+    it("keeps the last answer while the next check runs", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "down");
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(answers).toHaveLength(2);
+      expect(trigger()).toHaveTextContent("Unreachable");
+      await answer(1, "up");
+      expect(trigger()).toHaveTextContent("Connected");
+    });
+
+    it("does not stay Connected when the browser goes offline", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "up");
+      act(() => onlineManager.setOnline(false));
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(answers).toHaveLength(2);
+      await answer(1, "down");
+      expect(trigger()).toHaveTextContent("Unreachable");
+    });
+
+    it("drops an answer that arrives after a mode change", async () => {
+      renderWithProviders(<App />);
+      click("Demo Mode");
+      click("Live API");
+      expect(answers).toHaveLength(2);
+      await answer(0, "down");
+      expect(trigger()).toHaveTextContent("Checking");
+      await answer(1, "up");
+      expect(trigger()).toHaveTextContent("Connected");
+    });
+
+    it("checks a new API address before it calls it Connected", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "up");
+      fireEvent.click(trigger());
+      click("localhost:8080");
+      click("Apply");
+      expect(trigger()).toHaveTextContent("Checking");
+    });
+  });
+
+  it.each([
+    ["?tab=workbench&mode=demo&network=sandbox", "demo"],
+    ["", "live"],
+  ])("opens %j in %s when the build's default is Live", async (search, mode) => {
+    vi.stubEnv("VITE_DEFAULT_MODE", "live");
+    vi.resetModules();
+    const { App: LiveByDefault } = await import("./App");
+    vi.unstubAllEnvs();
+    window.history.replaceState({}, "", `/cockpit/${search}`);
+    renderWithProviders(<LiveByDefault />);
+
+    expect(screen.getByTestId("workbench-state")).toHaveAttribute("data-mode", mode);
+    expect(api.checkHealth).toHaveBeenCalledTimes(mode === "live" ? 1 : 0);
+    expect(window.location.pathname + window.location.search).toBe(
+      `/cockpit/?tab=workbench&mode=${mode}&network=sandbox`,
+    );
   });
 
   it.each(["Cancel", "Apply"])("puts the focus back on the Live API trigger after %s", async (name) => {
