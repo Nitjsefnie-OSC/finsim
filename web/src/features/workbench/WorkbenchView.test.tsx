@@ -146,6 +146,15 @@ describe("WorkbenchView workflows", () => {
     expect(onTransferCreated).toHaveBeenLastCalledWith(completed);
   });
 
+  it("says that the trace of the active transfer is loading, not that it has no events", async () => {
+    api.getTrace.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(
+      <WorkbenchView mode="live" networkId="sandbox" activeTransfer={completed} onTransferCreated={vi.fn()} />,
+    );
+    expect(await screen.findByText("Loading trace…")).toBeInTheDocument();
+    expect(screen.queryByText(/\(0 events\)/)).not.toBeInTheDocument();
+  });
+
   it("disables Replay original request before Send, keeps Live replay disabled, and replays the original key and payload in Demo mode via createTransferWithMeta", async () => {
     const user = userEvent.setup();
     api.createTransferWithMeta

@@ -3,6 +3,7 @@ import { cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TraceEventDto } from "@/api/types";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { loadedTrace } from "@/test/loadedTrace";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { demoEngine, resetDemoEngine, setDemoStatusQueryOverride } from "./demoEngine";
 
@@ -84,10 +85,20 @@ describe.each(["DEBIT", "CREDIT"] as const)("Demo trace of a lost %s reply", (le
     ]);
 
     renderWithProviders(
-      <TraceWaterfall mode="demo" transfer={resolved} trace={{ transactionId: id, events }} />,
+      <TraceWaterfall mode="demo" transfer={resolved} traceQuery={loadedTrace({ transactionId: id, events })} />,
     );
     const shown = screen.getAllByText(/^\+\d+ms$/).map((element) => element.textContent);
-    expect(shown).toEqual(events.map((event) => `+${wall(event) - wall(events[0])}ms`));
+    // The time before each resolution is a wait of its own, unless it is too short to be one.
+    const waits = [created[created.length - 1], once[once.length - 1]].map((last, turn) => {
+      const wait = starts[turn] - wall(last);
+      return wait >= 100 ? wait : 0;
+    });
+    const waitedBefore = (index: number) =>
+      (index >= created.length ? waits[0] : 0) + (index >= once.length ? waits[1] : 0);
+    expect(shown).toEqual(
+      events.map((event, index) => `+${wall(event) - wall(events[0]) - waitedBefore(index)}ms`),
+    );
+    expect(screen.queryAllByText(/^Waited/)).toHaveLength(waits.filter(Boolean).length);
   });
 
   it("adds nothing on a replay, and starts over after a reset", () => {
@@ -111,12 +122,12 @@ it("labels the times of a Demo trace as simulated, and those of a Live one as wa
   const trace = demoEngine.getTrace(transfer.transactionId);
   const { at } = trace.events[0];
 
-  const demo = renderWithProviders(<TraceWaterfall mode="demo" transfer={transfer} trace={trace} />);
+  const demo = renderWithProviders(<TraceWaterfall mode="demo" transfer={transfer} traceQuery={loadedTrace(trace)} />);
   expect(screen.getAllByTitle(`Simulated time: ${at}`)[0]).toHaveTextContent(/^S /);
   expect(screen.queryByTitle(/Wall Clock/)).not.toBeInTheDocument();
   demo.unmount();
 
-  renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} trace={trace} />);
+  renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} traceQuery={loadedTrace(trace)} />);
   expect(screen.getAllByTitle(`Wall Clock: ${at}`)[0]).toHaveTextContent(/^W /);
   expect(screen.queryByTitle(/Simulated/)).not.toBeInTheDocument();
 });

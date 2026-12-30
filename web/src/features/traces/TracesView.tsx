@@ -9,6 +9,7 @@ import { MutationAlert } from "@/components/shared/MutationAlert";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 
@@ -88,11 +89,7 @@ export function TracesView({
     }
   };
 
-  const traceQuery = useQuery({
-    queryKey: ["trace", mode, apiBaseUrl, selected?.transactionId, selected?.state],
-    queryFn: () => api.getTrace(selected!.transactionId),
-    enabled: Boolean(selected?.transactionId),
-  });
+  const traceQuery = useTransferTrace(mode, selected);
 
   // Refresh the selected transfer (and its trace) along with the history list.
   // The result is applied only if the same transfer is still selected in the same scope,
@@ -286,16 +283,10 @@ export function TracesView({
                 Could not refresh {selected.transactionId}. The details below may be out of date.
               </div>
             )}
-            {traceQuery.isError && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300">
-                Could not fetch trace for {selected.transactionId}:{" "}
-                {traceQuery.error instanceof Error ? traceQuery.error.message : "Trace unavailable"}
-              </div>
-            )}
             <TraceWaterfall
               mode={mode}
               transfer={selected}
-              trace={traceQuery.data}
+              traceQuery={traceQuery}
               onResolve={(id) => {
                 const scope = resolveScope.current;
                 if (scope) resolveMutation.mutate({ id, scope });

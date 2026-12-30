@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FinSimApiProvider } from "@/api/FinSimApiContext";
 import type { TraceResponse, TransferResponse } from "@/api/types";
+import { loadedTrace } from "@/test/loadedTrace";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { TraceWaterfall } from "./TraceWaterfall";
 
@@ -62,7 +63,7 @@ describe("TraceWaterfall", () => {
     const user = userEvent.setup();
     const onResolve = vi.fn();
     renderWithProviders(
-      <TraceWaterfall mode="live" transfer={unknownTransfer} trace={trace} onResolve={onResolve} />,
+      <TraceWaterfall mode="live" transfer={unknownTransfer} traceQuery={loadedTrace(trace)} onResolve={onResolve} />,
     );
 
     expect(screen.getByText("Lifecycle")).toBeInTheDocument();
@@ -77,7 +78,7 @@ describe("TraceWaterfall", () => {
       <TraceWaterfall
         mode="live"
         transfer={resolvedTransfer}
-        trace={{
+        traceQuery={loadedTrace({
           transactionId: resolvedTransfer.transactionId,
           events: [
             {
@@ -88,7 +89,7 @@ describe("TraceWaterfall", () => {
               toState: "COMPLETED",
             },
           ],
-        }}
+        })}
       />,
     );
 
@@ -106,7 +107,7 @@ describe("TraceWaterfall", () => {
   it("expands and collapses request and response JSON payloads", async () => {
     const user = userEvent.setup();
     renderWithProviders(
-      <TraceWaterfall mode="live" transfer={unknownTransfer} trace={trace} />,
+      <TraceWaterfall mode="live" transfer={unknownTransfer} traceQuery={loadedTrace(trace)} />,
     );
 
     await user.click(screen.getByRole("button", { name: /Expand All/ }));
@@ -133,7 +134,7 @@ describe("TraceWaterfall", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     renderWithProviders(
-      <TraceWaterfall mode="live" transfer={unknownTransfer} trace={trace} />,
+      <TraceWaterfall mode="live" transfer={unknownTransfer} traceQuery={loadedTrace(trace)} />,
     );
     await user.click(screen.getByRole("button", { name: "Copy cURL" }));
     expect(writeText).toHaveBeenCalledWith(
@@ -172,7 +173,7 @@ describe("TraceWaterfall", () => {
 
     const { unmount } = renderWithProviders(
       <FinSimApiProvider mode="live" apiBaseUrl="http://localhost:8080">
-        <TraceWaterfall mode="live" transfer={resolvedViaUnknown} trace={trace} />
+        <TraceWaterfall mode="live" transfer={resolvedViaUnknown} traceQuery={loadedTrace(trace)} />
       </FinSimApiProvider>,
     );
 
@@ -188,5 +189,36 @@ describe("TraceWaterfall", () => {
       `finsim trace ${resolvedViaUnknown.transactionId} --finsim http://localhost:8080`,
     );
     unmount();
+  });
+
+  it("keeps the wait for Resolve apart from a slow participant", () => {
+    const at = (ms: number) => new Date(Date.UTC(2026, 11, 9, 10) + ms).toISOString();
+    renderWithProviders(
+      <TraceWaterfall
+        mode="live"
+        transfer={resolvedTransfer}
+        traceQuery={loadedTrace({
+          transactionId: resolvedTransfer.transactionId,
+          events: [
+            { at: at(0), kind: "OUTBOUND_CALL", stage: "CREDIT", target: "bank-b", durationMs: 30_000 },
+            { at: at(30_000), kind: "STATE_CHANGE", stage: "CREDIT", fromState: "IN_PROGRESS", toState: "UNKNOWN" },
+            { at: at(75_000), kind: "STAGE", stage: "query_debit" },
+            { at: at(75_010), kind: "OUTBOUND_CALL", stage: "query_debit", target: "bank-a", durationMs: 4_000 },
+            { at: at(79_020), kind: "STAGE", stage: "query_credit" },
+            { at: at(79_030), kind: "OUTBOUND_CALL", stage: "query_credit", target: "bank-b", durationMs: 2_000 },
+            { at: at(141_030), kind: "STAGE", stage: "query_debit" },
+            { at: at(141_050), kind: "STATE_CHANGE", stage: "resolve", fromState: "UNKNOWN", toState: "COMPLETED" },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText(/^Waited/).map((row) => row.textContent)).toEqual([
+      "Waited 45s in UNKNOWN before the next step (not participant latency)",
+      "Waited 1m in UNKNOWN before the next step (not participant latency)",
+    ]);
+    expect(screen.getAllByText(/^\+\d+ms$/).map((cell) => cell.textContent)).toEqual([
+      "+0ms", "+30000ms", "+30000ms", "+30010ms", "+34020ms", "+34030ms", "+36030ms", "+36050ms",
+    ]);
   });
 });
