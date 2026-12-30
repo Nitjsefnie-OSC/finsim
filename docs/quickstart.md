@@ -365,7 +365,7 @@ Use the CLI from section 3. Start from fresh Java participants for the totals be
 
 ```bash
 finsim fault add --target bank-b --type TIMEOUT --stage CREDIT --behavior RESPONSE_LOST_AFTER_PROCESSING --times 1
-finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --json
+finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json
 ```
 
 Save the `transactionId` returned with `state: UNKNOWN`. The debit and credit each ran once. The switch still needs confirmation. Set the ID using one of the prompts below.
@@ -390,7 +390,26 @@ curl http://localhost:9002/sample/accounts
 
 Expect a timeout, a status lookup confirming the existing credit and `COMPLETED`. ACC-1 at bank-a moves from 1,000 to 950 USD. ACC-2 at bank-b moves from 100 to 150 USD. Resolution adds no second credit. The sample balance route is a Java helper outside the participant contract.
 
-If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A fresh CLI transfer generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`. Stop the stack with `docker compose down`. The database volume persists, while restarted sample banks recreate in-memory state.
+If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A CLI transfer without `--idempotency-key` generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`.
+
+Send the same payment again, with its key.
+
+```bash
+finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json
+curl http://localhost:9001/sample/accounts
+curl http://localhost:9002/sample/accounts
+```
+
+Expect the `transactionId` of the first payment, `COMPLETED`, and the same 950 and 150 USD. The banks are not called again. While a transfer is `UNKNOWN`, its key is refused with `409 RECONCILIATION_REQUIRED`.
+
+The key belongs to the first payment, so reset the stack before another run. This deletes the local FinSim database and every payment in it. The sample banks return to 1,000 and 100 USD.
+
+```bash
+docker compose down --volumes
+docker compose up -d --wait
+```
+
+To stop the stack and keep the database volume, use `docker compose down`. Restarted sample banks recreate their in-memory state either way.
 
 <a id="offline-replay"></a>
 
