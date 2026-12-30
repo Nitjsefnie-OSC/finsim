@@ -1,5 +1,18 @@
 import { bindDemoChange, DemoApiError, demoEngine } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
+import {
+  clockAdvanceShape,
+  clockShape,
+  directoryShape,
+  faultShape,
+  institutionShape,
+  listOf,
+  networkShape,
+  type ResponseShape,
+  traceShape,
+  transferPageShape,
+  transferShape,
+} from "./responseShapes";
 import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
@@ -137,6 +150,14 @@ export class ApiClientError extends Error {
   }
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 function wrapDemo<T>(fn: () => T): Promise<T> {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
@@ -183,8 +204,10 @@ export function createFinSimApi(
     return `${apiBase}${path}`;
   }
 
+  /** A `shape` of null stands for an operation whose documented success is a 204. */
   async function requestJsonWithStatus<T>(
     path: string,
+    shape: ResponseShape | null,
     init?: RequestInit,
   ): Promise<{ data: T; status: number }> {
     const method = (init?.method ?? "GET").toUpperCase();
@@ -202,26 +225,8 @@ export function createFinSimApi(
       },
     });
 
-    if (res.status === 204) {
-      if (method !== "GET" && method !== "HEAD" && path !== "/api/v1/clock/advance") {
-        emitApiAuthEvent({
-          type: "mutation_succeeded",
-          path,
-          hasToken: Boolean(operatorToken),
-        });
-      }
-      return { data: undefined as T, status: 204 };
-    }
-
     const text = await res.text();
-    let data: unknown = null;
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = null;
-      }
-    }
+    const data = parseJson(text);
 
     if (!res.ok) {
       const err =
@@ -242,45 +247,82 @@ export function createFinSimApi(
       throw new ApiClientError(res.status, code, message);
     }
 
-    if (method !== "GET" && method !== "HEAD" && path !== "/api/v1/clock/advance") {
+    const isWrite = method !== "GET" && method !== "HEAD";
+    const isExpected = shape ? shape(data) : res.status === 204;
+    if (!isExpected) {
+      throw new ApiClientError(
+        res.status,
+        "INVALID_RESPONSE",
+        `The answer to ${method} ${path} is not the one FinSim documents. ${
+          isWrite ? "The change may have been applied: check before you send it again. " : ""
+        }Check the Live API Base URL.`,
+      );
+    }
+
+    if (isWrite && path !== "/api/v1/clock/advance") {
       emitApiAuthEvent({
         type: "mutation_succeeded",
         path,
         hasToken: Boolean(operatorToken),
       });
     }
-    return { data: data as T, status: res.status };
+    return { data: (shape ? data : undefined) as T, status: res.status };
   }
 
-  async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const result = await requestJsonWithStatus<T>(path, init);
+  async function requestJson<T>(
+    path: string,
+    shape: ResponseShape | null,
+    init?: RequestInit,
+  ): Promise<T> {
+    const result = await requestJsonWithStatus<T>(path, shape, init);
     return result.data;
   }
 
   return {
-    async checkHealth(): Promise<boolean> {
+    /** Resolves only for a healthy finsim-api; the error says what is wrong otherwise. */
+    async checkHealth(): Promise<true> {
       if (isDemo) return true;
+      const server = apiBase || "this site";
+      let res: Response;
+      let text: string;
       try {
-        const res = await fetch(apiUrl("/actuator/health"), {
+        res = await fetch(apiUrl("/actuator/health"), {
           method: "GET",
           headers: { Accept: "application/json" },
         });
-        return res.ok;
+        text = await res.text();
       } catch {
-        return false;
+        throw new Error(
+          `No answer from ${server}. Check that finsim-api runs there and allows this origin.`,
+        );
       }
+      const body = parseJson(text) as { status?: unknown; message?: unknown } | null;
+      if (res.ok && body?.status === "UP") return true;
+      if (typeof body?.status === "string") {
+        throw new Error(`finsim-api at ${server} reports its health as ${body.status}.`);
+      }
+      if (res.ok) {
+        throw new Error(
+          `${apiBase || "This site"} answered, but not as a FinSim API. Set the Live API Base URL to a running finsim-api.`,
+        );
+      }
+      throw new Error(
+        typeof body?.message === "string"
+          ? body.message
+          : `The health check of ${server} answered HTTP ${res.status}.`,
+      );
     },
 
     listInstitutions(): Promise<Institution[]> {
       return isDemo
         ? wrapDemo(() => demoEngine.listInstitutions())
-        : requestJson<Institution[]>("/api/v1/institutions");
+        : requestJson<Institution[]>("/api/v1/institutions", listOf(institutionShape));
     },
 
     registerInstitution(req: RegisterInstitutionRequest): Promise<Institution> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.registerInstitution(req))
-        : requestJson<Institution>("/api/v1/institutions", {
+        : requestJson<Institution>("/api/v1/institutions", institutionShape, {
             method: "POST",
             body: JSON.stringify(req),
           });
@@ -289,7 +331,7 @@ export function createFinSimApi(
     listNetworks(): Promise<Network[]> {
       return isDemo
         ? wrapDemo(() => demoEngine.listNetworks())
-        : requestJson<Network[]>("/api/v1/networks");
+        : requestJson<Network[]>("/api/v1/networks", listOf(networkShape));
     },
 
     getNetworkDirectory(networkId: string): Promise<NetworkDirectory> {
@@ -297,6 +339,7 @@ export function createFinSimApi(
         ? wrapDemo(() => demoEngine.getNetworkDirectory(networkId))
         : requestJson<NetworkDirectory>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/directory`,
+            directoryShape,
           );
     },
 
@@ -305,6 +348,7 @@ export function createFinSimApi(
         ? wrapDemoChange(() => demoEngine.addNetworkMember(networkId, institutionId))
         : requestJson<Network>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/members`,
+            networkShape,
             {
               method: "POST",
               body: JSON.stringify({ institutionId }),
@@ -315,13 +359,13 @@ export function createFinSimApi(
     listFaults(): Promise<FaultRuleDto[]> {
       return isDemo
         ? wrapDemo(() => demoEngine.listFaults())
-        : requestJson<FaultRuleDto[]>("/api/v1/faults");
+        : requestJson<FaultRuleDto[]>("/api/v1/faults", listOf(faultShape));
     },
 
     addFault(rule: FaultRuleDto): Promise<FaultRuleDto> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.addFault(rule))
-        : requestJson<FaultRuleDto>("/api/v1/faults", {
+        : requestJson<FaultRuleDto>("/api/v1/faults", faultShape, {
             method: "POST",
             body: JSON.stringify(rule),
           });
@@ -330,7 +374,7 @@ export function createFinSimApi(
     deleteFault(faultId: string): Promise<void> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.deleteFault(faultId))
-        : requestJson<void>(`/api/v1/faults/${encodeURIComponent(faultId)}`, {
+        : requestJson<void>(`/api/v1/faults/${encodeURIComponent(faultId)}`, null, {
             method: "DELETE",
           });
     },
@@ -338,7 +382,7 @@ export function createFinSimApi(
     clearFaults(): Promise<void> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.clearFaults())
-        : requestJson<void>("/api/v1/faults", {
+        : requestJson<void>("/api/v1/faults", null, {
             method: "DELETE",
           });
     },
@@ -352,6 +396,7 @@ export function createFinSimApi(
         ? wrapDemoChange(() => demoEngine.createTransferWithStatus(networkId, idempotencyKey, body))
         : requestJsonWithStatus<TransferResponse>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/transfers`,
+              transferShape,
             {
               method: "POST",
               headers: { "Idempotency-Key": idempotencyKey },
@@ -373,6 +418,7 @@ export function createFinSimApi(
         ? wrapDemoChange(() => demoEngine.createTransfer(networkId, idempotencyKey, body))
         : requestJson<TransferResponse>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/transfers`,
+              transferShape,
             {
               method: "POST",
               headers: { "Idempotency-Key": idempotencyKey },
@@ -389,7 +435,10 @@ export function createFinSimApi(
       const query = params.toString();
       return isDemo
         ? wrapDemo(() => demoEngine.listTransfers(options))
-        : requestJson<TransferPage>(`/api/v1/transfers${query ? `?${query}` : ""}`);
+        : requestJson<TransferPage>(
+            `/api/v1/transfers${query ? `?${query}` : ""}`,
+            transferPageShape,
+          );
     },
 
     getTransfer(transactionId: string): Promise<TransferResponse> {
@@ -397,6 +446,7 @@ export function createFinSimApi(
         ? wrapDemo(() => demoEngine.getTransfer(transactionId))
         : requestJson<TransferResponse>(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}`,
+            transferShape,
           );
     },
 
@@ -405,6 +455,7 @@ export function createFinSimApi(
         ? wrapDemo(() => demoEngine.getTrace(transactionId))
         : requestJson<TraceResponse>(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/trace`,
+            traceShape,
           );
     },
 
@@ -413,6 +464,7 @@ export function createFinSimApi(
         ? wrapDemoChange(() => demoEngine.resolveTransfer(transactionId))
         : requestJson<TransferResponse>(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/resolve`,
+            transferShape,
             { method: "POST" },
           );
     },
@@ -420,13 +472,13 @@ export function createFinSimApi(
     getClock(): Promise<VirtualClockState> {
       return isDemo
         ? wrapDemo(() => demoEngine.getClock())
-        : requestJson<VirtualClockState>("/api/v1/clock");
+        : requestJson<VirtualClockState>("/api/v1/clock", clockShape);
     },
 
     advanceClock(req: AdvanceClockRequest): Promise<AdvanceClockResponse> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.advanceClock(req))
-        : requestJson<AdvanceClockResponse>("/api/v1/clock/advance", {
+        : requestJson<AdvanceClockResponse>("/api/v1/clock/advance", clockAdvanceShape, {
             method: "POST",
             body: JSON.stringify(req),
           });

@@ -17,6 +17,7 @@ export interface LiveApiControlProps {
   apiBaseUrl: string;
   operatorToken: string;
   isHealthy: boolean;
+  connectionProblem?: string;
   guardState: ReadOnlyGuardState;
   isOpen: boolean;
   focusTokenOnOpen?: boolean;
@@ -30,6 +31,7 @@ export function LiveApiControl({
   apiBaseUrl,
   operatorToken,
   isHealthy,
+  connectionProblem,
   guardState,
   isOpen,
   focusTokenOnOpen = false,
@@ -187,6 +189,15 @@ export function LiveApiControl({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          {connectionProblem && (
+            <p
+              role="alert"
+              className="mb-3 break-words rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] leading-relaxed text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
+            >
+              {connectionProblem}
+            </p>
+          )}
 
           {guardState.locked && (
             <div
