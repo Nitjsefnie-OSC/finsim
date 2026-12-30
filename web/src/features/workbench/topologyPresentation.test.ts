@@ -134,6 +134,32 @@ describe("computeParticipantVisualState (self-transfers & cross-bank)", () => {
     expect(dest.edgeLabel).toBe("CREDIT");
     expect(dest.strokeColor).toBe("#f59e0b");
   });
+
+  it.each(["ROUTING_ERROR", "AM04"])(
+    "shows no leg for a transfer the switch rejects before dispatch (%s)",
+    (reasonCode) => {
+      const tx = makeTransfer({
+        state: "REJECTED",
+        currentStage: "validate_routing",
+        emittedBy: "FINSIM",
+        reasonCode,
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      });
+      const source = computeParticipantVisualState("bank-a", tx, true);
+      const dest = computeParticipantVisualState("bank-b", tx, true);
+      const bystander = computeParticipantVisualState("bank-c", tx, true);
+
+      expect(source.statusPills).toEqual([{ text: "DEBIT NOT SENT", variant: "info" }]);
+      expect(dest.statusPills).toEqual([{ text: "CREDIT NOT SENT", variant: "info" }]);
+      for (const bank of [source, dest]) {
+        expect(bank.edgeLabel).toBeUndefined();
+        expect(bank.strokeColor).toBe(bystander.strokeColor);
+      }
+
+      const self = computeParticipantVisualState("bank-a", { ...tx, to: tx.from }, true);
+      expect(self.statusPills).toEqual([...source.statusPills, ...dest.statusPills]);
+    },
+  );
 });
 
 describe("describeTopology", () => {
@@ -165,6 +191,10 @@ describe("describeTopology", () => {
       { state: "REJECTED", currentStage: "debit_source", emittedBy: "SOURCE" },
       "State: REJECTED. bank-b: DEBIT REJECTED.",
     ],
+    ...["ROUTING_ERROR", "AM04"].map((reasonCode): Case => [
+      { state: "REJECTED", currentStage: "validate_routing", emittedBy: "FINSIM", reasonCode },
+      "State: REJECTED. Transfer rejected before dispatch. No debit or credit was attempted.",
+    ]),
     ...["REVERSAL", "resolve_reversal"].map((currentStage): Case => [
       { state: "REJECTED", currentStage, emittedBy: "DESTINATION" },
       "State: REJECTED. bank-b: DEBIT REVERSED. bank-a: CREDIT REJECTED.",

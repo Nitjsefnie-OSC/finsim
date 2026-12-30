@@ -33,6 +33,8 @@ const DEBIT_STAGES = ["DEBIT_LEG", "debit_source"];
 const CREDIT_STAGES = ["CREDIT_LEG", "credit_destination", "query_credit", "resolve_credit"];
 const RESOLUTION_STAGES = ["RESOLUTION", "resolve", "resolve_credit"];
 const REVERSAL_STAGES = ["REVERSAL", "resolve_reversal"];
+// The server rejects here before it asks a participant for anything. The Demo refuses such a request instead.
+const ROUTING_STAGE = "validate_routing";
 
 /** How far the legs of a transfer came. */
 function legProgress(transfer: TransferResponse | null) {
@@ -52,6 +54,7 @@ function legProgress(transfer: TransferResponse | null) {
     (DEBIT_STAGES.includes(stage) ||
       (RESOLUTION_STAGES.includes(stage) && transfer.emittedBy !== "DESTINATION"));
   return {
+    neverSent: transfer?.state === "REJECTED" && stage === ROUTING_STAGE,
     unknownLeg,
     reversal,
     debitFailed: debitRejected || unknownLeg === "DEBIT",
@@ -62,6 +65,8 @@ function legProgress(transfer: TransferResponse | null) {
   };
 }
 
+const neutralStroke = (isDark: boolean) => (isDark ? "#2e423b" : "#b6bfb4");
+
 export function computeParticipantVisualState(
   institutionId: string,
   activeTransfer: TransferResponse | null,
@@ -71,7 +76,20 @@ export function computeParticipantVisualState(
   const isDest = activeTransfer?.to.institutionId === institutionId;
   const isSelfTransfer = isSource && isDest;
 
-  const { debitFailed, reversal, unknownLeg, running } = legProgress(activeTransfer);
+  const { neverSent, debitFailed, reversal, unknownLeg, running } = legProgress(activeTransfer);
+  if (neverSent) {
+    const statusPills: StatusPillInfo[] = [];
+    if (isSource) statusPills.push({ text: "DEBIT NOT SENT", variant: "info" });
+    if (isDest) statusPills.push({ text: "CREDIT NOT SENT", variant: "info" });
+    return {
+      isSource,
+      isDest,
+      debitFailed,
+      statusPills,
+      edgeLabel: undefined,
+      strokeColor: neutralStroke(isDark),
+    };
+  }
   const isResolutionStage = RESOLUTION_STAGES.includes(activeTransfer?.currentStage ?? "");
 
   const statusPills: StatusPillInfo[] = [];
@@ -131,9 +149,7 @@ export function computeParticipantVisualState(
             ? "#f43f5e"
             : isSource || (isDest && !debitFailed)
               ? "#10b981"
-              : isDark
-                ? "#2e423b"
-                : "#b6bfb4";
+              : neutralStroke(isDark);
 
   return {
     isSource,
@@ -173,6 +189,10 @@ export function describeTopology(
     `Transfer ${transactionId} is for ${formatMoney(money.amount, money.currency)} from ${from.institutionId} ${from.accountReference} to ${to.institutionId} ${to.accountReference}.`,
     `State: ${state}.`,
   );
+  if (legProgress(transfer).neverSent) {
+    sentences.push("Transfer rejected before dispatch. No debit or credit was attempted.");
+    return sentences.join(" ");
+  }
   for (const id of new Set([from.institutionId, to.institutionId])) {
     const { statusPills } = computeParticipantVisualState(id, transfer, false);
     if (statusPills.length > 0) {
