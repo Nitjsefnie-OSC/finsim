@@ -9,6 +9,7 @@ import { MutationAlert } from "@/components/shared/MutationAlert";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 
 interface NetworkViewProps {
   mode: ConnectionMode;
@@ -85,6 +86,7 @@ export function NetworkView({
   };
 
   const registerMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: async () => {
       const created = await api.registerInstitution({
         id,
@@ -112,6 +114,7 @@ export function NetworkView({
   });
 
   const addMemberMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: (institutionId: string) => api.addNetworkMember(networkId, institutionId),
     onSuccess: () => {
       setErrorState(null);

@@ -5,6 +5,7 @@ import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, FaultBehavior, FaultStage, FaultType } from "@/api/types";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { MutationAlert } from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
@@ -69,6 +70,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   });
 
   const addMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: () =>
       api.addFault({
         target,
@@ -88,6 +90,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   });
 
   const deleteMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: (faultId: string) => api.deleteFault(faultId),
     onSuccess: () => {
       setErrorState(null);
@@ -97,6 +100,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   });
 
   const clearAllMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: () => api.clearFaults(),
     onSuccess: () => {
       setErrorState(null);

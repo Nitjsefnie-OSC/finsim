@@ -10,6 +10,7 @@ import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { cn, formatMoney } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 
 interface TracesViewProps {
   mode: ConnectionMode;
@@ -119,6 +120,7 @@ export function TracesView({
   };
 
   const resolveMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
     onSuccess: (tx, { id, scope }) => {
       if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
