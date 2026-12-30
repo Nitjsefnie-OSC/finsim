@@ -7,9 +7,9 @@ test("starts in Demo Mode and renders the network topology", async ({ page }) =>
 
   const flow = page.locator(".react-flow");
   for (const [id, label] of [
-    ["bank-a", "bank-a"],
-    ["bank-b", "bank-b"],
-    ["finsim-hub", "FinSim Switch"],
+    ["bank:bank-a", "bank-a"],
+    ["bank:bank-b", "bank-b"],
+    ["hub", "FinSim Switch"],
   ]) {
     const node = flow.locator(`.react-flow__node[data-id="${id}"]`);
     await expect(node).toBeInViewport();
@@ -23,6 +23,22 @@ test("starts in Demo Mode and renders the network topology", async ({ page }) =>
     await expect.poll(() => edge.evaluate((path) => getComputedStyle(path).stroke))
       .not.toBe("none");
   }
+});
+
+test("draws an institution named finsim-hub beside the switch", async ({ page }) => {
+  await page.goto("/?tab=network");
+  await page.getByLabel("Institution ID").fill("finsim-hub");
+  await page.getByRole("button", { name: "Register Institution" }).click();
+  await expect(page.getByText("members: 3")).toBeVisible();
+  await page.getByRole("button", { name: "Workbench", exact: true }).last().click();
+
+  const flow = page.locator(".react-flow");
+  await expect(flow.locator(".react-flow__node")).toHaveCount(4);
+  await expect(flow.locator(".react-flow__edge-path")).toHaveCount(3);
+  const namesake = flow.locator('.react-flow__node[data-id="bank:finsim-hub"]');
+  await namesake.getByRole("button", { name: "+ Inject TIMEOUT" }).press("Enter");
+  await expect(namesake.getByRole("button", { name: "Clear TIMEOUT" })).toBeVisible();
+  await expect(flow.getByRole("button", { name: "Clear TIMEOUT" })).toHaveCount(1);
 });
 
 test("submits a synthetic transfer and opens its trace", async ({ page }) => {
