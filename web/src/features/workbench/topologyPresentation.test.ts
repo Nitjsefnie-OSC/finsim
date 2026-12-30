@@ -143,7 +143,7 @@ describe("describeTopology", () => {
     from: { institutionId: "bank-b", accountReference: "ACC-2" },
     to: { institutionId: "bank-a", accountReference: "ACC-1" },
   };
-  const sent = "The FinSim Switch connects bank-a, bank-b. Transfer tx-1 moves USD 100.00 from bank-b ACC-2 to bank-a ACC-1.";
+  const sent = "The FinSim Switch connects bank-a, bank-b. Transfer tx-1 is for USD 100.00 from bank-b ACC-2 to bank-a ACC-1.";
 
   it("names the banks when no transfer is shown", () => {
     expect(describeTopology(banks, null)).toBe(
@@ -156,8 +156,44 @@ describe("describeTopology", () => {
 
   it.each([
     [{ state: "COMPLETED" as const }, "State: COMPLETED. bank-b: DEBIT OK. bank-a: CREDIT OK."],
-    [{ state: "UNKNOWN" as const }, "State: UNKNOWN. bank-b: DEBIT OK. bank-a: CREDIT TIMEOUT."],
-    [{ state: "UNKNOWN" as const, currentStage: "DEBIT_LEG" as const }, "State: UNKNOWN. bank-b: DEBIT TIMEOUT."],
+    [
+      { state: "IN_PROGRESS" as const, currentStage: "debit_source" },
+      "State: IN_PROGRESS. bank-b: IN PROGRESS. bank-a: IN PROGRESS.",
+    ],
+    [
+      { state: "REJECTED" as const, currentStage: "debit_source", emittedBy: "SOURCE" as const },
+      "State: REJECTED. bank-b: DEBIT REJECTED.",
+    ],
+    ...["REVERSAL", "resolve_reversal"].map((currentStage) => [
+      { state: "REJECTED" as const, currentStage, emittedBy: "DESTINATION" as const },
+      "State: REJECTED. bank-b: DEBIT REVERSED. bank-a: CREDIT REJECTED.",
+    ] as const),
+    ...["DEBIT_LEG", "debit_source", "query_debit", "resolve"].map((currentStage) => [
+      { state: "UNKNOWN" as const, currentStage },
+      "State: UNKNOWN. bank-b: DEBIT TIMEOUT. Recovery is pending: the debit at bank-b must be checked.",
+    ] as const),
+    ...["CREDIT_LEG", "RESOLUTION", "resolve", "resolve_credit", "query_credit"].map((currentStage) => [
+      { state: "UNKNOWN" as const, currentStage, pendingAction: "RETRY_CREDIT" as const },
+      "State: UNKNOWN. bank-b: DEBIT OK. bank-a: CREDIT TIMEOUT. Recovery is pending: the credit at bank-a must be confirmed.",
+    ] as const),
+    [
+      // The debit was confirmed after its timeout, and then the credit could not be read.
+      { state: "UNKNOWN" as const, currentStage: "query_credit" },
+      "State: UNKNOWN. bank-b: DEBIT OK. bank-a: CREDIT TIMEOUT. Recovery is pending: the credit at bank-a must be confirmed.",
+    ],
+    ...["REVERSAL", "resolve", "query_reversal", "resolve_reversal"].map((currentStage) => [
+      { state: "UNKNOWN" as const, currentStage, pendingAction: "REVERSE_DEBIT" as const },
+      "State: UNKNOWN. bank-b: REVERSAL UNKNOWN. bank-a: CREDIT REJECTED. Recovery is pending: the debit at bank-b must be reversed.",
+    ] as const),
+    [
+      {
+        state: "UNKNOWN" as const,
+        currentStage: "resolve_reversal",
+        pendingAction: "REVERSE_DEBIT" as const,
+        needsManualReview: true,
+      },
+      "State: UNKNOWN. bank-b: REVERSAL UNKNOWN. bank-a: CREDIT REJECTED. Recovery is pending: the debit at bank-b must be reversed. Manual review is needed.",
+    ],
   ])("tells the direction and the legs of a transfer (%o)", (overrides, outcome) => {
     expect(describeTopology(banks, makeTransfer({ ...payment, ...overrides }))).toBe(
       `${sent} ${outcome}`,

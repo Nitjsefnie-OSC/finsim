@@ -170,6 +170,19 @@ describe("WorkbenchView workflows", () => {
     expect(onTransferCreated).toHaveBeenLastCalledWith(completed);
   });
 
+  it.each([
+    [{ state: "COMPLETED" as const }, "Transfer tx-unknown resolved (COMPLETED)"],
+    [{ state: "UNKNOWN" as const }, "Transfer tx-unknown is still UNKNOWN. Resolve it again later."],
+    [{ state: "REJECTED" as const, reasonCode: "AC04" }, "Transfer tx-unknown was rejected (AC04)"],
+  ])("announces the outcome of a resolve (%o)", async (result, outcome) => {
+    const user = userEvent.setup();
+    api.resolveTransfer.mockResolvedValueOnce({ ...unknown, ...result });
+    renderWorkbench(unknown);
+
+    await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
+    expect((await screen.findByText(outcome)).closest("[aria-live]")).not.toBeNull();
+  });
+
   it("says that the trace of the active transfer is loading, not that it has no events", async () => {
     api.getTrace.mockReturnValue(new Promise(() => {}));
     renderWithProviders(
@@ -428,6 +441,8 @@ describe("WorkbenchView workflows", () => {
     await user.click(screen.getByRole("button", { name: "Copy CLI" }));
     expect(await screen.findByText(/Could not copy CLI command/)).toBeInTheDocument();
     expect(screen.queryByText(/Copied/)).not.toBeInTheDocument();
+    const command = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "CLI command to copy" });
+    expect(command.value).toMatch(/^finsim transfer --network sandbox --from bank-a:ACC-1 /);
   });
 
   it("announces a failed payment once, and the same failure of the next one again", async () => {

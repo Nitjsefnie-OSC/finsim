@@ -22,7 +22,7 @@ test("a payment is sent, lost and resolved by keyboard, and told in words", asyn
   await page.getByRole("button", { name: "Lost Ack After Processing ($50)" }).press("Enter");
   await page.getByRole("button", { name: "Run Preset" }).press("Enter");
   await expect(graph).toHaveAccessibleDescription(
-    /moves USD 50\.00 from bank-a ACC-1 to bank-b ACC-2\. State: UNKNOWN\. bank-a: DEBIT OK\. bank-b: CREDIT TIMEOUT\.$/,
+    /is for USD 50\.00 from bank-a ACC-1 to bank-b ACC-2\. State: UNKNOWN\. bank-a: DEBIT OK\. bank-b: CREDIT TIMEOUT\. Recovery is pending: the credit at bank-b must be confirmed\.$/,
   );
   await expect(announcements(page, /UNKNOWN/)).toHaveCount(1);
 

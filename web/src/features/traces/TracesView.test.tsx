@@ -278,15 +278,20 @@ describe("TracesView", () => {
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(tx));
   });
 
-  it("announces the outcome of a resolved transfer", async () => {
+  it.each([
+    [{ state: "COMPLETED" as const }, "resolved (COMPLETED)"],
+    [{ state: "UNKNOWN" as const }, "is still UNKNOWN"],
+    [{ state: "REJECTED" as const, reasonCode: "AC04" }, "was rejected (AC04)"],
+  ])("announces the outcome of a resolve (%o)", async (result, outcome) => {
     const user = userEvent.setup();
     const pending = { ...tx, state: "UNKNOWN" as const };
+    api.resolveTransfer.mockResolvedValueOnce({ ...tx, ...result });
     renderWithProviders(
       <TracesView mode="live" networkId="sandbox" selected={pending} onSelect={vi.fn()} onUpdate={vi.fn()} />,
     );
     await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
-    const outcome = await screen.findByText(`Transfer ${tx.transactionId} resolved (${tx.state})`);
-    expect(outcome.closest("[aria-live]")).not.toBeNull();
+    const toast = await screen.findByText(new RegExp(`^Transfer ${tx.transactionId} ${outcome.replace(/[()]/g, "\\$&")}`));
+    expect(toast.closest("[aria-live]")).not.toBeNull();
   });
 
   it("ignores a resolve error from an earlier network even when the transfer ID matches", async () => {

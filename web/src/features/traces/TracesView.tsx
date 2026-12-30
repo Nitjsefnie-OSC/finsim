@@ -16,6 +16,7 @@ import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 
 interface TracesViewProps {
   mode: ConnectionMode;
@@ -125,7 +126,7 @@ export function TracesView({
         detailRefreshVersion.current += 1;
         setResolveErrorState(null);
         onUpdate(tx);
-        showToast(`Transfer ${tx.transactionId} resolved (${tx.state})`, "success");
+        showToast(...resolveOutcome(tx));
       }
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
