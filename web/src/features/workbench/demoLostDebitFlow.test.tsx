@@ -92,7 +92,8 @@ describe("Issue #301: End-to-end Cockpit Demo Mode debit timeout recovery UI flo
 
     await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
     await waitFor(() => {
-      expect(screen.getByText(/FINSIM_TIMEOUT/)).toBeInTheDocument();
+      // The trace and the toast both name it.
+      expect(screen.getAllByText(/FINSIM_TIMEOUT/)).toHaveLength(2);
     });
     expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
     expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("500.00");

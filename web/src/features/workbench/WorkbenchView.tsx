@@ -58,6 +58,7 @@ import {
   generateIdempotencyKey,
 } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 import { getDemoAccounts } from "@/mocks/demoEngine";
 
 const PRESET_BUTTONS = [
@@ -131,6 +132,7 @@ export function WorkbenchView({
   } | null>(null);
   const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [cliCopyFailed, setCliCopyFailed] = useState(false);
   const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorState, setErrorState] = useState<MutationError | null>(null);
   const [showGuide, setShowGuide] = useState(false);
@@ -215,26 +217,28 @@ export function WorkbenchView({
       PRESET_TO.institutionId,
     );
 
+  const cliCommand = buildTransferCliCommand({
+    networkId,
+    fromInst: effectiveFromInst,
+    fromAcc,
+    toInst: effectiveToInst,
+    toAcc,
+    amount,
+    currency,
+    reference,
+    idempotencyKey,
+    apiBaseUrl: mode === "live" ? apiBaseUrl : "",
+  });
   const handleCopyCli = async () => {
-    const cmd = buildTransferCliCommand({
-      networkId,
-      fromInst: effectiveFromInst,
-      fromAcc,
-      toInst: effectiveToInst,
-      toAcc,
-      amount,
-      currency,
-      reference,
-      idempotencyKey,
-      apiBaseUrl: mode === "live" ? apiBaseUrl : "",
-    });
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable");
-      await navigator.clipboard.writeText(cmd);
+      await navigator.clipboard.writeText(cliCommand);
     } catch {
-      showToast("Could not copy CLI command. Check clipboard permissions and try again.", "error");
+      setCliCopyFailed(true);
+      showToast("Could not copy CLI command. Select and copy it below the button.", "error");
       return;
     }
+    setCliCopyFailed(false);
     setCopiedCli(true);
     if (cliTimerRef.current !== null) {
       clearTimeout(cliTimerRef.current);
@@ -480,7 +484,7 @@ export function WorkbenchView({
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
-      showToast(`Transfer ${tx.transactionId} resolved (${tx.state})`, "success");
+      showToast(...resolveOutcome(tx));
     },
     onError: (err, _txId, context) => {
       if (!context?.isSameScope()) return;
@@ -768,6 +772,16 @@ export function WorkbenchView({
                 {copiedCli ? "Copied" : "Copy CLI"}
               </button>
             </div>
+            {cliCopyFailed && (
+              <textarea
+                readOnly
+                rows={4}
+                aria-label="CLI command to copy"
+                value={cliCommand}
+                onFocus={(e) => e.target.select()}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-from-inst" className="space-y-1 text-xs">
