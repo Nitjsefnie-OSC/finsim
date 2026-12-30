@@ -13,7 +13,11 @@ import type {
 } from "@/api/types";
 import { getAuthoritativeQueryData, resolveSelectedId } from "@/lib/directoryTargets";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 
@@ -55,15 +59,13 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
   const [delayMs, setDelayMs] = useState("500");
   const [probability, setProbability] = useState("1.0");
   const [seed, setSeed] = useState("");
-  const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
-    null,
-  );
+  const [errorState, setErrorState] = useState<MutationError | null>(null);
 
   const handleMutationError = (err: unknown, fallback: string) => {
     const isAuthGuard = isOperatorGuardError(err);
     const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
-    setErrorState({ message: msg, isAuthGuard });
-    showToast(msg, isAuthGuard ? "warning" : "error");
+    setErrorState(mutationError(msg, isAuthGuard));
+    showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
   };
 
   const faultsQuery = useQuery({
@@ -143,6 +145,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
       {errorState && (
         <div className="lg:col-span-3">
           <MutationAlert
+            key={errorState.id}
             message={errorState.message}
             isAuthGuard={errorState.isAuthGuard}
             mode={mode}
@@ -313,10 +316,12 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
               return;
             }
             if (!isSafeSeedInput(seed)) {
-              setErrorState({
-                message: `PRNG seed must be an integer in plain digits, within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would not reach the server as typed.`,
-                isAuthGuard: false,
-              });
+              setErrorState(
+                mutationError(
+                  `PRNG seed must be an integer in plain digits, within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would not reach the server as typed.`,
+                  false,
+                ),
+              );
               return;
             }
             addMutation.mutate(effectiveTarget);

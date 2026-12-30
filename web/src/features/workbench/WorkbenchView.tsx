@@ -23,7 +23,11 @@ import type {
   NetworkDirectory,
   TransferResponse,
 } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
@@ -54,6 +58,7 @@ import {
   generateIdempotencyKey,
 } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 import { getDemoAccounts } from "@/mocks/demoEngine";
 
 const PRESET_BUTTONS = [
@@ -127,10 +132,9 @@ export function WorkbenchView({
   } | null>(null);
   const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [cliCopyFailed, setCliCopyFailed] = useState(false);
   const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
-    null,
-  );
+  const [errorState, setErrorState] = useState<MutationError | null>(null);
   const [showGuide, setShowGuide] = useState(false);
   const [previewed, setPreviewed] = useState<WorkbenchPreset | null>(null);
   const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -213,22 +217,28 @@ export function WorkbenchView({
       PRESET_TO.institutionId,
     );
 
+  const cliCommand = buildTransferCliCommand({
+    networkId,
+    fromInst: effectiveFromInst,
+    fromAcc,
+    toInst: effectiveToInst,
+    toAcc,
+    amount,
+    currency,
+    reference,
+    idempotencyKey,
+    apiBaseUrl: mode === "live" ? apiBaseUrl : "",
+  });
   const handleCopyCli = async () => {
-    const cmd = buildTransferCliCommand({
-      networkId,
-      fromInst: effectiveFromInst,
-      fromAcc,
-      toInst: effectiveToInst,
-      toAcc,
-      amount,
-      currency,
-      reference,
-      idempotencyKey,
-      apiBaseUrl: mode === "live" ? apiBaseUrl : "",
-    });
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(cmd);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable");
+      await navigator.clipboard.writeText(cliCommand);
+    } catch {
+      setCliCopyFailed(true);
+      showToast("Could not copy CLI command. Select and copy it below the button.", "error");
+      return;
     }
+    setCliCopyFailed(false);
     setCopiedCli(true);
     if (cliTimerRef.current !== null) {
       clearTimeout(cliTimerRef.current);
@@ -245,8 +255,8 @@ export function WorkbenchView({
   const handleMutationError = (err: unknown, fallback: string) => {
     const isAuthGuard = isOperatorGuardError(err);
     const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
-    setErrorState({ message: msg, isAuthGuard });
-    showToast(msg, isAuthGuard ? "warning" : "error");
+    setErrorState(mutationError(msg, isAuthGuard));
+    showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
   };
 
   const refreshAll = () => {
@@ -474,7 +484,7 @@ export function WorkbenchView({
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
-      showToast(`Transfer ${tx.transactionId} resolved (${tx.state})`, "success");
+      showToast(...resolveOutcome(tx));
     },
     onError: (err, _txId, context) => {
       if (!context?.isSameScope()) return;
@@ -542,12 +552,14 @@ export function WorkbenchView({
       if (status === 404 || code === "DEMO_RESET") return;
       const reason = formatMutationError(err, "No answer", Boolean(getStoredOperatorToken()));
       const message = `The rule this preset added (${describeRule(rule)}) may still be active. Remove it in Fault Rules. ${reason}`;
-      showToast(message, "warning");
+      showToast(message, "warning", { announced: !isSameScope() });
       if (!isSameScope()) return;
-      setErrorState((prev) => ({
-        message: prev ? `${prev.message} ${message}` : message,
-        isAuthGuard: Boolean(prev?.isAuthGuard) || isOperatorGuardError(err),
-      }));
+      setErrorState((prev) =>
+        mutationError(
+          prev ? `${prev.message} ${message}` : message,
+          Boolean(prev?.isAuthGuard) || isOperatorGuardError(err),
+        ),
+      );
     }
   };
 
@@ -760,6 +772,16 @@ export function WorkbenchView({
                 {copiedCli ? "Copied" : "Copy CLI"}
               </button>
             </div>
+            {cliCopyFailed && (
+              <textarea
+                readOnly
+                rows={4}
+                aria-label="CLI command to copy"
+                value={cliCommand}
+                onFocus={(e) => e.target.select()}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-from-inst" className="space-y-1 text-xs">
@@ -915,6 +937,7 @@ export function WorkbenchView({
 
             {errorState && (
               <MutationAlert
+                key={errorState.id}
                 message={errorState.message}
                 isAuthGuard={errorState.isAuthGuard}
                 mode={mode}

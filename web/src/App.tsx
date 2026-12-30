@@ -400,6 +400,8 @@ function AppShell({
       <aside
         id="mobile-nav-drawer"
         aria-label="Mobile navigation"
+        // Closed, it is off screen, and Tab must not go there.
+        inert={!sidebarOpen}
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white p-3 shadow-2xl transition-transform duration-200 ease-in-out dark:border-slate-800 dark:bg-slate-900 md:hidden",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
@@ -530,9 +532,14 @@ function AppShell({
             <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
 
             {/* Dual-Mode Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+            <div
+              role="group"
+              aria-label="Connection mode"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
               <button
                 type="button"
+                aria-pressed={mode === "demo"}
                 onClick={() => handleModeChange("demo")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -545,6 +552,7 @@ function AppShell({
               </button>
               <button
                 type="button"
+                aria-pressed={mode === "live"}
                 onClick={() => handleModeChange("live")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",

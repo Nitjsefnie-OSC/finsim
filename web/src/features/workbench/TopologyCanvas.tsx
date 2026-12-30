@@ -13,11 +13,12 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
 import type { DemoAccountView } from "@/mocks/demoEngine";
 import {
   computeParticipantVisualState,
+  describeTopology,
   summarizeFaultTypes,
   type StatusPillInfo,
 } from "@/features/workbench/topologyPresentation";
@@ -222,6 +223,7 @@ export function TopologyCanvas({
   demoAccounts,
 }: TopologyCanvasProps) {
   const reducedMotion = useReducedMotion();
+  const descriptionId = useId();
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined"
       ? document.documentElement.classList.contains("dark")
@@ -375,11 +377,16 @@ export function TopologyCanvas({
     <div
       ref={containerRef}
       className={cn(
-        "w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
+        "relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
         height,
       )}
     >
+      <p id={descriptionId} className="sr-only">
+        {describeTopology(participants, activeTransfer)}
+      </p>
       <ReactFlow
+        aria-label="Network graph"
+        aria-describedby={descriptionId}
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
@@ -390,6 +397,10 @@ export function TopologyCanvas({
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
+        // Nothing happens on a box or a line; the buttons in the boxes are tab stops.
+        nodesFocusable={false}
+        edgesFocusable={false}
+        disableKeyboardA11y
         panOnDrag={hasManyNodes}
         zoomOnScroll={hasManyNodes}
         onMove={(event) => {

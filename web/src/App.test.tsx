@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { onlineManager } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferResponse } from "@/api/types";
@@ -103,6 +103,18 @@ describe("App shell", () => {
     expect(screen.getByTestId("workbench-state")).toHaveTextContent("no-active-transfer");
     await user.click(screen.getByRole("button", { name: "Demo Mode" }));
     expect(screen.getByTestId("workbench-state")).toHaveAttribute("data-mode", "demo");
+  });
+
+  it("says which mode is on without its colour", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<App />);
+    const modes = within(screen.getByRole("group", { name: "Connection mode" }));
+    const demo = modes.getByRole("button", { name: "Demo Mode" });
+    const live = modes.getByRole("button", { name: "Live API" });
+    expect([demo, live].map((mode) => mode.ariaPressed)).toEqual(["true", "false"]);
+
+    await user.click(live);
+    expect([demo, live].map((mode) => mode.ariaPressed)).toEqual(["false", "true"]);
   });
 
   it("fetches the selected transfer from a deep link", async () => {

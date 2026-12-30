@@ -83,6 +83,77 @@ def check_recorder(page, origin, theme):
                 raise AssertionError(f"Homepage, {theme}, {width}px, step {index+1}") from error
 
 
+TAB_LISTS = {
+    "Hero simulation mode": ("ArrowRight", "ArrowLeft"),
+    "ADR 0001 steps": ("ArrowDown", "ArrowUp"),
+    "Reference bank language": ("ArrowRight", "ArrowLeft"),
+    "Cockpit preview view": ("ArrowRight", "ArrowLeft"),
+}
+
+
+def check_tab(page, tabs, index, width, context):
+    tab = tabs.nth(index)
+    expect(tab).to_be_focused()
+    states = tabs.evaluate_all("all => all.map(tab => [tab.ariaSelected, tab.tabIndex])")
+    if states != [["true", 0] if at == index else ["false", -1] for at in range(len(states))]:
+        raise AssertionError(f"{context}: tab {index + 1} is not the only one selected and in the tab order: {states}")
+    if tab.evaluate("el => getComputedStyle(el).outlineStyle") == "none":
+        raise AssertionError(f"{context}: no visible focus on tab {index + 1}")
+    expect(tab).to_be_in_viewport(ratio=0.99)
+    box = tab.bounding_box()
+    # The outline is 2px wide and 2px away.
+    if box["x"] < 4 or box["x"] + box["width"] > width - 4:
+        raise AssertionError(f"{context}: tab {index + 1} is clipped: {box}")
+    panel = page.locator("#" + tab.get_attribute("aria-controls"))
+    expect(panel).to_have_role("tabpanel")
+    expect(panel).to_have_attribute("aria-labelledby", tab.get_attribute("id"))
+    return panel
+
+
+def check_tab_keys(page, origin):
+    # 683px is a 1366px window at 200% zoom; the last two enlarge the text alone.
+    for width, text_size in ((320, 100), (683, 100), (1366, 100), (390, 200), (1366, 200)):
+        page.set_viewport_size({"width": width, "height": 850})
+        page.goto(origin)
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", text_size)
+        for name, (forward, back) in TAB_LISTS.items():
+            context = f"{name}, {width}px at {text_size}% text"
+            tabs = page.get_by_role("tablist", name=name).get_by_role("tab")
+            last = tabs.count() - 1
+            tabs.first.click()
+            page.keyboard.press("End")
+            check_tab(page, tabs, last, width, context)
+            for index in range(last + 1):
+                page.keyboard.press(forward)
+                check_tab(page, tabs, index, width, context)
+            page.keyboard.press("Home")
+            check_tab(page, tabs, 0, width, context)
+            page.keyboard.press(back)
+            panel = check_tab(page, tabs, last, width, context)
+            page.keyboard.press("Tab")
+            expect(panel).to_be_focused()
+            page.keyboard.press("Shift+Tab")
+            check_tab(page, tabs, last, width, context)
+
+
+def check_denied_clipboard(page, origin):
+    page.goto(origin)
+    page.evaluate(
+        "() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException('', 'NotAllowedError')); }"
+    )
+    example = page.locator("section").filter(has=page.get_by_role("tablist", name="ADR 0001 steps"))
+    button = example.get_by_role("button", name="Copy code")
+    status = example.get_by_role("status")
+    expect(status).to_be_empty()
+    button.press("Enter")
+    expect(status).to_have_text("Clipboard unavailable. Select and copy the code above.")
+    expect(status).to_be_visible()
+    expect(button).to_have_text("Copy")
+    example.locator("pre").evaluate("el => getSelection().selectAllChildren(el)")
+    if json.loads(page.evaluate("getSelection().toString()")) != SAMPLES["debit"]:
+        raise AssertionError("The example cannot be selected")
+
+
 def check_demo(page, origin):
     page.goto(origin + "/quickstart/")
     page.set_viewport_size({"width": 360, "height": 850})
@@ -287,11 +358,13 @@ def run(origin):
             page.set_default_timeout(7000)
             try:
                 check_recorder(page, origin, theme)
+                check_tab_keys(page, origin)
+                check_denied_clipboard(page, origin)
                 check_demo(page, origin)
                 check_roadmap(page, origin)
                 check_header_breakpoints(page, origin)
                 check_header_menu(page, origin)
-                print(f"Passed {theme} recorder, clipboard, Demo navigation and header checks")
+                print(f"Passed {theme} recorder, tabs, clipboard, Demo navigation and header checks")
             except Exception:
                 page.screenshot(path="docs-failure.png", full_page=True)
                 raise
