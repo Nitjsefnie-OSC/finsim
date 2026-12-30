@@ -119,6 +119,7 @@ describe("App and Workbench scope integration", () => {
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
       await user.click(await screen.findByRole("button", { name: /Timeout → UNKNOWN/ }));
+      await user.click(screen.getByRole("button", { name: "Run Preset" }));
       await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
 
       // Navigate away so WorkbenchView unmounts before the scope change.

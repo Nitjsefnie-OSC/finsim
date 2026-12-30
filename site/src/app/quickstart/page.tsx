@@ -50,8 +50,8 @@ export default function QuickstartPage() {
             Open Demo Mode →
           </a>
           <ol className="list-decimal pl-6 space-y-2">
-            <li>Check that the header says Demo Mode. Start in a fresh tab with no custom rules. Presets can clear existing rules.</li>
-            <li>Choose <strong>Lost Ack After Processing ($50)</strong> once. It sends immediately. Look for UNKNOWN in the transfer details.</li>
+            <li>Check that the header says Demo Mode. Start in a fresh tab with no custom rules. A preset does not run while another rule targets bank-a or bank-b.</li>
+            <li>Choose <strong>Lost Ack After Processing ($50)</strong>, read what it will do and choose <strong>Run Preset</strong> once. Look for UNKNOWN in the transfer details.</li>
             <li>Check the balances. ACC-1 at bank-a moves from $1,000 to $950. ACC-2 at bank-b moves from $500 to $550.</li>
             <li>Choose <strong>Resolve Transfer</strong>. The trace confirms the existing credit. The state becomes COMPLETED and the recipient still has $550.</li>
           </ol>

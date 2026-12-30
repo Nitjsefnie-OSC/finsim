@@ -149,6 +149,7 @@ test("Reset drops a payment sent in the same browser task", async ({ page }) => 
 test("Reset asks before it removes payments and fault rules", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Timeout → UNKNOWN/ }).click();
+  await page.getByRole("button", { name: "Run Preset" }).click();
   await expect(page).toHaveURL(/[?&]tx=tx-00001/);
   await expect(page.getByText("bank-a:ACC-1: USD 950.00")).toBeVisible();
   await page.getByRole("button", { name: "Fault Rules" }).last().click();
