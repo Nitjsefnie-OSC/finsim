@@ -13,7 +13,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
 import type { DemoAccountView } from "@/mocks/demoEngine";
 import {
@@ -34,7 +34,15 @@ interface BankNodeData {
   hasFault: boolean;
   onQuickToggleTimeout: (institutionId: string) => void;
   isLeft: boolean;
+  isStacked: boolean;
   [key: string]: unknown;
+}
+
+function SideHandles({ idPrefix = "" }: { idPrefix?: string }) {
+  return [Position.Left, Position.Right, Position.Top, Position.Bottom].flatMap((side) => [
+    <Handle key={`${side}-tgt`} type="target" position={side} id={`${idPrefix}${side}-tgt`} className="!opacity-0" />,
+    <Handle key={`${side}-src`} type="source" position={side} id={`${idPrefix}${side}-src`} className="!opacity-0" />,
+  ]);
 }
 
 function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
@@ -47,7 +55,11 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
     isDest,
     hasFault,
     onQuickToggleTimeout,
+    isStacked,
   } = data;
+  const timeoutAction = faults.some((fault) => fault.type === "TIMEOUT")
+    ? "Clear TIMEOUT"
+    : "+ Inject TIMEOUT";
 
   return (
     <div
@@ -120,23 +132,21 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
         type="button"
         onClick={() => onQuickToggleTimeout(institution.id)}
         // React Flow turns pointer events off for a node that can't be dragged or selected.
-        className="nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+        className={cn(
+          "nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200",
+          isStacked && "min-h-10",
+        )}
+        aria-label={`${timeoutAction} for ${institution.id}`}
         title={
           faults.some((fault) => fault.type === "TIMEOUT")
             ? "Click to clear TIMEOUT fault"
             : "Click to toggle TIMEOUT fault"
         }
       >
-        {faults.some((fault) => fault.type === "TIMEOUT")
-          ? "Clear TIMEOUT"
-          : "+ Inject TIMEOUT"}
+        {timeoutAction}
       </button>
 
-      {/* Connection handles */}
-      <Handle type="target" position={Position.Left} id="left-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Left} id="left-src" className="!opacity-0" />
-      <Handle type="target" position={Position.Right} id="right-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Right} id="right-src" className="!opacity-0" />
+      <SideHandles />
     </div>
   );
 }
@@ -151,10 +161,7 @@ function HubNode() {
       <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
         wf.transfer.v1
       </span>
-      <Handle type="target" position={Position.Left} id="hub-left-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Left} id="hub-left-src" className="!opacity-0" />
-      <Handle type="target" position={Position.Right} id="hub-right-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Right} id="hub-right-src" className="!opacity-0" />
+      <SideHandles idPrefix="hub-" />
     </div>
   );
 }
@@ -168,6 +175,36 @@ const nodeTypes = {
   bank: BankNode,
   hub: HubNode,
 };
+
+// React Flow zooms out to 0.5 at most: in a narrower container the two columns could not be read,
+// and from about 430px down not even be shown whole.
+const STACKED_BELOW_PX = 480;
+
+interface BankPlace {
+  position: { x: number; y: number };
+  side: string;
+  hubSide: string;
+  type?: "smoothstep";
+}
+
+function bankPlace(index: number, total: number, isStacked: boolean): BankPlace {
+  if (!isStacked) {
+    const isLeft = index % 2 === 0;
+    return {
+      position: { x: isLeft ? 20 : 535, y: total <= 2 ? 55 : 20 + Math.floor(index / 2) * 140 },
+      side: isLeft ? "right" : "left",
+      hubSide: isLeft ? "left" : "right",
+    };
+  }
+  // One column: the first bank above the switch, the others below it.
+  if (index === 0) return { position: { x: 0, y: 0 }, side: "bottom", hubSide: "top" };
+  return {
+    position: { x: 0, y: 110 + index * 195 },
+    ...(index === 1
+      ? { side: "top", hubSide: "bottom" }
+      : { side: "right", hubSide: "right", type: "smoothstep" }),
+  };
+}
 
 interface TopologyCanvasProps {
   participants: Institution[];
@@ -204,6 +241,11 @@ export function TopologyCanvas({
     return () => observer.disconnect();
   }, []);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const size = useElementSize(containerRef);
+  const isStacked = size.width > 0 && size.width < STACKED_BELOW_PX;
+  const viewportChosen = useRef(false);
+
   const { nodes: computedNodes, edges } = useMemo(() => {
     const faultsByTarget = new Map<string, FaultRuleDto[]>();
     for (const f of faults) {
@@ -219,7 +261,7 @@ export function TopologyCanvas({
       {
         id: HUB_NODE_ID,
         type: "hub",
-        position: { x: 280, y: total <= 2 ? 80 : 35 },
+        position: isStacked ? { x: 20, y: 195 } : { x: 280, y: total <= 2 ? 80 : 35 },
         draggable: false,
         data: {},
       },
@@ -229,9 +271,7 @@ export function TopologyCanvas({
 
     participants.forEach((inst, index) => {
       const isLeft = index % 2 === 0;
-      const row = Math.floor(index / 2);
-      const x = isLeft ? 20 : 535;
-      const y = total <= 2 ? 55 : 20 + row * 140;
+      const { position, side, hubSide, type } = bankPlace(index, total, isStacked);
 
       const instFaults = faultsByTarget.get(inst.id) ?? [];
       const hasFault = instFaults.length > 0;
@@ -253,7 +293,7 @@ export function TopologyCanvas({
       builtNodes.push({
         id: bankNodeId(inst.id),
         type: "bank",
-        position: { x, y },
+        position,
         draggable: false,
         data: {
           institution: inst,
@@ -265,22 +305,22 @@ export function TopologyCanvas({
           hasFault,
           onQuickToggleTimeout,
           isLeft,
+          isStacked,
         },
       });
 
       // Direction follows the payment legs, not array position: the debit leg runs
       // participant -> switch, the credit leg runs switch -> participant. Neutral
       // membership edges keep the participant -> switch direction.
-      const participantSide = isLeft ? "right" : "left";
-      const hubSide = isLeft ? "left" : "right";
       const creditLeg = !isSource && isDest && !debitFailed;
 
       builtEdges.push({
         id: `e-${inst.id}-hub`,
+        type,
         source: creditLeg ? HUB_NODE_ID : bankNodeId(inst.id),
-        sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${participantSide}-src`,
+        sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${side}-src`,
         target: creditLeg ? bankNodeId(inst.id) : HUB_NODE_ID,
-        targetHandle: creditLeg ? `${participantSide}-tgt` : `hub-${hubSide}-tgt`,
+        targetHandle: creditLeg ? `${side}-tgt` : `hub-${hubSide}-tgt`,
         ariaLabel: creditLeg
           ? `Edge from FinSim Switch to ${inst.id}`
           : `Edge from ${inst.id} to FinSim Switch`,
@@ -309,7 +349,7 @@ export function TopologyCanvas({
     });
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, reducedMotion]);
+  }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, isStacked, reducedMotion]);
 
   // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
   // like the hub are never reset back to visibility:hidden and drop their edges (#463).
@@ -324,14 +364,19 @@ export function TopologyCanvas({
     });
   }, [computedNodes, setNodes]);
 
-  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(demoAccounts)}`;
+  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(demoAccounts)}:${isStacked}`;
   const hasManyNodes = participants.length > 2;
+
+  const height = isStacked
+    ? hasManyNodes ? "h-[640px]" : "h-[540px]"
+    : hasManyNodes ? "h-[380px]" : "h-[285px]";
 
   return (
     <div
+      ref={containerRef}
       className={cn(
         "w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
-        hasManyNodes ? "h-[380px]" : "h-[285px]",
+        height,
       )}
     >
       <ReactFlow
@@ -347,28 +392,73 @@ export function TopologyCanvas({
         elementsSelectable={false}
         panOnDrag={hasManyNodes}
         zoomOnScroll={hasManyNodes}
+        onMove={(event) => {
+          // No event: a move of the program, not of the person.
+          if (event) viewportChosen.current = true;
+        }}
       >
-        <AutoFitView layoutKey={layoutKey} reducedMotion={reducedMotion} />
+        <AutoFitView
+          layoutKey={layoutKey}
+          size={size}
+          reducedMotion={reducedMotion}
+          viewportChosen={viewportChosen}
+        />
         <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
-        <Controls showInteractive={false} />
+        <Controls
+          showInteractive={false}
+          onZoomIn={() => { viewportChosen.current = true; }}
+          onZoomOut={() => { viewportChosen.current = true; }}
+          onFitView={() => { viewportChosen.current = false; }}
+        />
       </ReactFlow>
     </div>
   );
 }
 
-function AutoFitView({ layoutKey, reducedMotion }: { layoutKey: string; reducedMotion: boolean }) {
+interface ElementSize {
+  width: number;
+  height: number;
+}
+
+function useElementSize(ref: RefObject<HTMLElement | null>): ElementSize {
+  const [size, setSize] = useState<ElementSize>({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}
+
+interface AutoFitViewProps {
+  layoutKey: string;
+  size: ElementSize;
+  reducedMotion: boolean;
+  /** Whether the person zoomed or panned since the graph was last laid out or fitted by them. */
+  viewportChosen: RefObject<boolean>;
+}
+
+function AutoFitView({ layoutKey, size, reducedMotion, viewportChosen }: AutoFitViewProps) {
   const { fitView } = useReactFlow();
 
   useEffect(() => {
-    if (reducedMotion) {
-      void fitView({ padding: 0.18, duration: 0 });
-      return;
-    }
+    viewportChosen.current = false;
+  }, [layoutKey, viewportChosen]);
+
+  useEffect(() => {
+    if (viewportChosen.current) return;
     const id = window.requestAnimationFrame(() => {
-      fitView({ padding: 0.18, duration: 150 });
+      void fitView({ padding: 0.18, duration: reducedMotion ? 0 : 150 });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [fitView, layoutKey, reducedMotion]);
+  }, [fitView, layoutKey, size, reducedMotion, viewportChosen]);
 
   return null;
 }

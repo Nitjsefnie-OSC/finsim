@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
@@ -161,8 +161,8 @@ describe("TopologyCanvas", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT" }));
-    await user.click(screen.getByRole("button", { name: "+ Inject TIMEOUT" }));
+    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT for bank-a" }));
+    await user.click(screen.getByRole("button", { name: "+ Inject TIMEOUT for bank-b" }));
     expect(onQuickToggleTimeout.mock.calls).toEqual([["bank-a"], ["bank-b"]]);
   });
 
@@ -200,12 +200,12 @@ describe("TopologyCanvas", () => {
     rerender(canvas([...participants, { ...namesake }]));
     expectDistinctNodes();
 
-    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT" }));
+    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT for finsim-hub" }));
     expect(onQuickToggleTimeout.mock.calls).toEqual([["finsim-hub"]]);
   });
 });
 
-it("keeps labels visible and fits without animation when reduced motion is enabled", () => {
+it("keeps labels visible and fits without animation when reduced motion is enabled", async () => {
   let onChange = () => {};
   const media = {
     matches: true,
@@ -232,7 +232,7 @@ it("keeps labels visible and fits without animation when reduced motion is enabl
   expect(screen.getByText("CREDIT TIMEOUT")).toBeInTheDocument();
   expect(screen.getByTestId("e-bank-a-hub")).toHaveAttribute("data-animated", "false");
   expect(screen.getByTestId("e-bank-b-hub")).toHaveAttribute("data-animated", "false");
-  expect(fitView).toHaveBeenCalledWith({ padding: 0.18, duration: 0 });
+  await waitFor(() => expect(fitView).toHaveBeenCalledWith({ padding: 0.18, duration: 0 }));
 
   act(() => {
     media.matches = false;
