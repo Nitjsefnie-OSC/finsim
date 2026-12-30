@@ -27,6 +27,7 @@ dependencies {
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.jqwik)
+    testImplementation(libs.json.schema.validator)
 }
 
 // Invoked only by scripts/payment-load.sh with its own disposable PostgreSQL cluster.
