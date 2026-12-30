@@ -1042,6 +1042,7 @@ Each RP identifier defines an obligation. All start as **UNRUN** for each candid
 | RP-068 | Missing recovery identity blocks unsafe continuation and preserves evidence. |
 | RP-069 | Cancellation prevents new admission and preserves uncertain work. |
 | RP-070 | Worker takeover after dispatch observes the original effect before progressing. |
+| RP-091 | Combined cancellation and worker takeover (§26): after dispatching an operation with a lost response, requesting cancellation, and letting cleanup enter `BLOCKED` because the original outcome is unavailable, a second worker takes over after lease expiry and `POST /replays` is retried with the original admission key and payload — assert the retry returns the original job ID, resumes cancellation cleanup only (no new fixture or financial dispatch), keeps the uncertain outcome visible until reconciled, and returns `409` if the key is reused with a changed payload. |
 | RP-071 | A simulated interruption cannot satisfy process termination. |
 | RP-072 | Original-operation recovery proves continuity separately from recorded replay. |
 | RP-073 | A populated upgrade retains compatible recordings and work. |
