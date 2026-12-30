@@ -28,6 +28,7 @@ import {
   formatMoney,
   generateIdempotencyKey,
 } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { getDemoBalances } from "@/mocks/demoEngine";
 
 interface WorkbenchViewProps {
@@ -181,6 +182,7 @@ export function WorkbenchView({
   };
 
   const transferMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) =>
       api.createTransfer(networkId, usedKey, {
@@ -219,6 +221,7 @@ export function WorkbenchView({
   });
 
   const replayMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) =>
       api.createTransfer(networkId, usedKey, {
@@ -248,6 +251,7 @@ export function WorkbenchView({
   });
 
   const conflictMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (usedKey: string) => {
       const conflictReference = reference.endsWith("-CONFLICT")
@@ -283,6 +287,7 @@ export function WorkbenchView({
   });
 
   const resolveMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
     mutationFn: (txId: string) => api.resolveTransfer(txId),
     onSuccess: (tx, _txId, context) => {

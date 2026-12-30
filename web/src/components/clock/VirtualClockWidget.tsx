@@ -6,6 +6,7 @@ import { useFinSimApi } from "@/api/FinSimApiContext";
 import type { AdvanceClockRequest, ConnectionMode } from "@/api/types";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import {
   buildValidatedAdvanceRequest,
   formatOffsetFromBaseline,
@@ -74,6 +75,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
   }, [isOpen]);
 
   const advanceMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: (req: AdvanceClockRequest) => api.advanceClock(req),
     onSuccess: (res) => {
       setErrorMsg(null);
