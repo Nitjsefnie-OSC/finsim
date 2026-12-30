@@ -16,7 +16,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { getStoredOperatorToken } from "@/api/client";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
-import type { ConnectionMode, TransferResponse } from "@/api/types";
+import type {
+  ConnectionMode,
+  CreateTransferRequest,
+  TransferResponse,
+} from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
@@ -61,6 +65,15 @@ export function WorkbenchView({
   const [reference, setReference] = useState("DEMO-001");
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey("tx"));
   const [sentKeys, setSentKeys] = useState<Set<string>>(() => new Set());
+  const [lastSubmitted, setLastSubmitted] = useState<{
+    networkId: string;
+    mode: ConnectionMode;
+    apiBaseUrl: string;
+    idempotencyKey: string;
+    body: CreateTransferRequest;
+    transactionId?: string;
+  } | null>(null);
+  const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
   const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
@@ -92,6 +105,8 @@ export function WorkbenchView({
 
   useEffect(() => {
     setSentKeys(new Set());
+    setLastSubmitted(null);
+    setHasUnresolvedSubmission(false);
     setErrorState(null);
   }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
@@ -181,26 +196,59 @@ export function WorkbenchView({
     }
   };
 
+  const submitTransferWithMeta = async (
+    targetNetworkId: string,
+    usedKey: string,
+    body: CreateTransferRequest,
+  ): Promise<{ transfer: TransferResponse; status: number; replayed: boolean }> => {
+    if (typeof api.createTransferWithMeta === "function") {
+      return api.createTransferWithMeta(targetNetworkId, usedKey, body);
+    }
+    const transfer = await api.createTransfer(targetNetworkId, usedKey, body);
+    return { transfer, status: 201, replayed: false };
+  };
+
   const transferMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ isSameScope: captureScope() }),
-    mutationFn: (usedKey: string) =>
-      api.createTransfer(networkId, usedKey, {
-        from: { institutionId: fromInst, accountReference: fromAcc },
-        to: { institutionId: toInst, accountReference: toAcc },
-        money: { amount, currency },
-        reference,
-      }),
-    onSuccess: (tx, usedKey, context) => {
+    onMutate: (vars: { idempotencyKey: string; body: CreateTransferRequest }) => {
+      // Capture original submitted request immediately so a lost response can still be retried
+      // with the exact same key and payload instead of generating a new transfer.
+      setLastSubmitted({
+        networkId,
+        mode,
+        apiBaseUrl,
+        idempotencyKey: vars.idempotencyKey,
+        body: vars.body,
+      });
+      return { isSameScope: captureScope() };
+    },
+    mutationFn: (vars: { idempotencyKey: string; body: CreateTransferRequest }) =>
+      submitTransferWithMeta(networkId, vars.idempotencyKey, vars.body),
+    onSuccess: (result, vars, context) => {
+      const tx = result.transfer;
       if (!context?.isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
         return;
       }
-      markKeySent(usedKey);
+      markKeySent(vars.idempotencyKey);
+      setLastSubmitted({
+        networkId,
+        mode,
+        apiBaseUrl,
+        idempotencyKey: vars.idempotencyKey,
+        body: vars.body,
+        transactionId: tx.transactionId,
+      });
+      setHasUnresolvedSubmission(false);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
-      if (tx.state === "COMPLETED") {
+      if (result.replayed) {
+        showToast(
+          `Replay ${result.status} OK: returned existing transfer ${tx.transactionId} (${tx.state})`,
+          "info",
+        );
+      } else if (tx.state === "COMPLETED") {
         showToast(
           `Transfer ${tx.transactionId} completed (${formatMoney(tx.money.amount, tx.money.currency)})`,
           "success",
@@ -214,8 +262,9 @@ export function WorkbenchView({
         showToast(`Transfer ${tx.transactionId} state: ${tx.state}`, "info");
       }
     },
-    onError: (err, _usedKey, context) => {
+    onError: (err, _vars, context) => {
       if (!context?.isSameScope()) return;
+      setHasUnresolvedSubmission(true);
       handleMutationError(err, "Transfer failed");
     },
   });
@@ -223,29 +272,61 @@ export function WorkbenchView({
   const replayMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
     onMutate: () => ({ isSameScope: captureScope() }),
-    mutationFn: (usedKey: string) =>
-      api.createTransfer(networkId, usedKey, {
-        from: { institutionId: fromInst, accountReference: fromAcc },
-        to: { institutionId: toInst, accountReference: toAcc },
-        money: { amount, currency },
-        reference,
-      }),
-    onSuccess: (tx, usedKey, context) => {
+    mutationFn: () => {
+      if (mode !== "demo") {
+        return Promise.reject(
+          new Error(
+            "Replay is disabled in Live mode because an external simulation reset cannot be detected client-side.",
+          ),
+        );
+      }
+      if (
+        !lastSubmitted ||
+        lastSubmitted.mode !== mode ||
+        lastSubmitted.apiBaseUrl !== apiBaseUrl ||
+        lastSubmitted.networkId !== networkId
+      ) {
+        return Promise.reject(
+          new Error("No prior transfer in this scope to replay. Send a transfer first."),
+        );
+      }
+      return submitTransferWithMeta(
+        lastSubmitted.networkId,
+        lastSubmitted.idempotencyKey,
+        lastSubmitted.body,
+      );
+    },
+    onSuccess: (result, _vars, context) => {
+      const tx = result.transfer;
       if (!context?.isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
         return;
       }
-      markKeySent(usedKey);
+      setLastSubmitted((prev) =>
+        prev ? { ...prev, transactionId: tx.transactionId } : prev,
+      );
+      if (lastSubmitted) {
+        markKeySent(lastSubmitted.idempotencyKey);
+      }
+      setHasUnresolvedSubmission(false);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
-      showToast(
-        `Replay 200 OK: returned existing transfer ${tx.transactionId}`,
-        "success",
-      );
+      if (result.replayed) {
+        showToast(
+          `Replay ${result.status} OK: returned existing transfer ${tx.transactionId} (${tx.state})`,
+          "info",
+        );
+      } else {
+        showToast(
+          `Created ${result.status}: transfer ${tx.transactionId} (${tx.state})`,
+          tx.state === "COMPLETED" ? "success" : tx.state === "UNKNOWN" ? "warning" : "info",
+        );
+      }
     },
-    onError: (err, _usedKey, context) => {
+    onError: (err, _vars, context) => {
       if (!context?.isSameScope()) return;
+      setHasUnresolvedSubmission(true);
       handleMutationError(err, "Replay failed");
     },
   });
@@ -785,7 +866,17 @@ export function WorkbenchView({
                 replayMutation.isPending ||
                 conflictMutation.isPending
               }
-              onClick={() => transferMutation.mutate(idempotencyKey)}
+              onClick={() =>
+                transferMutation.mutate({
+                  idempotencyKey,
+                  body: {
+                    from: { institutionId: fromInst, accountReference: fromAcc },
+                    to: { institutionId: toInst, accountReference: toAcc },
+                    money: { amount, currency },
+                    reference,
+                  },
+                })
+              }
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
@@ -794,16 +885,27 @@ export function WorkbenchView({
             <button
               type="button"
               disabled={
+                mode !== "demo" ||
+                !lastSubmitted ||
+                lastSubmitted.mode !== mode ||
+                lastSubmitted.apiBaseUrl !== apiBaseUrl ||
+                lastSubmitted.networkId !== networkId ||
                 transferMutation.isPending ||
                 replayMutation.isPending ||
                 conflictMutation.isPending
               }
-              onClick={() => replayMutation.mutate(idempotencyKey)}
+              onClick={() => replayMutation.mutate()}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
-              title="Re-submit using current Idempotency-Key"
+              title={
+                mode !== "demo"
+                  ? "Replay is disabled in Live mode where run continuity cannot be guaranteed across external resets"
+                  : lastSubmitted
+                    ? `Re-submit original request (${lastSubmitted.idempotencyKey}${lastSubmitted.transactionId ? `, ${lastSubmitted.transactionId}` : ""})`
+                    : "Send a transfer first to replay its original request"
+              }
             >
               <Repeat className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-              Replay Key
+              Replay original request
             </button>
             <button
               type="button"
@@ -829,7 +931,23 @@ export function WorkbenchView({
       </div>
 
       {/* Bottom Row: Active Transfer Trace Waterfall */}
-      {activeTransfer ? (
+      {hasUnresolvedSubmission && lastSubmitted ? (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm text-amber-800 dark:text-amber-200"
+        >
+          <p className="font-semibold">
+            Latest submission outcome unconfirmed (no trusted transaction ID received)
+          </p>
+          <p className="mt-1 text-xs leading-relaxed">
+            Captured key <span className="font-mono">{lastSubmitted.idempotencyKey}</span>. Resolve
+            is hidden so an unrelated previously selected transfer cannot be targeted.
+            {mode === "demo"
+              ? " Use Replay original request above to recover the outcome."
+              : " Inspect Traces or History to verify this key before retrying."}
+          </p>
+        </div>
+      ) : activeTransfer ? (
         <TraceWaterfall
           mode={mode}
           transfer={activeTransfer}
