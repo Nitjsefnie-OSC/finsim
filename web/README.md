@@ -62,7 +62,7 @@ Use the [standard $100 Demo form](../docs/quickstart.md#recovery-cases) in a fre
 
 ## Build, Typecheck & Test
 
-Run from `web/` with dependencies installed. Keep the full repository checkout for type checking and Vitest. The recovery tests import the [shared JSON fixture](../contract/fixtures/adr0001-unknown-recovery-cases.json) from outside `web/`.
+Run from `web/` with dependencies installed. Keep the full repository checkout for type checking and Vitest. The recovery tests import the [shared JSON fixture](../contract/fixtures/adr0001-unknown-recovery-cases.json) from outside `web/`. `src/api/contract.test.ts` compiles the [captured API responses](../contract/fixtures/api-responses.json) against `src/api/types.ts` and compares its enums with the contract.
 
 ```bash
 npm run typecheck

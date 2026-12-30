@@ -5,6 +5,9 @@ import { computeParticipantVisualState } from "@/features/workbench/topologyPres
 function makeTransfer(overrides: Partial<TransferResponse> = {}): TransferResponse {
   return {
     transactionId: "tx-self-1",
+    networkId: "sandbox",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
     state: "COMPLETED",
     currentStage: "CREDIT_LEG",
     reasonCode: null,

@@ -54,6 +54,9 @@ vi.mock("@/components/clock/VirtualClockWidget", () => ({
 
 const savedTransfer: TransferResponse = {
   transactionId: "tx-restored",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "COMPLETED",
   currentStage: "COMPLETED",
   reasonCode: null,

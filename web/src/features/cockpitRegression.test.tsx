@@ -63,6 +63,9 @@ const noEvents = loadedTrace({ transactionId: "tx-1", events: [] });
 
 const transfer: TransferResponse = {
   transactionId: "tx-cockpit-regression",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "UNKNOWN",
   currentStage: "CREDIT_LEG",
   reasonCode: null,
