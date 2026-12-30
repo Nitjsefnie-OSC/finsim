@@ -289,6 +289,7 @@ describe("App shell", () => {
     const user = userEvent.setup();
     const uncachedTransfer: TransferResponse = {
       ...savedTransfer,
+      networkId: "fednow",
       transactionId: "tx-uncached",
     };
     api.listNetworks.mockResolvedValue([

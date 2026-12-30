@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 const INSTANT = "2026-01-02T00:00:00.250Z";
 const TRANSFER = {
   transactionId: "tx-times",
+  networkId: "sandbox",
   state: "COMPLETED",
   currentStage: "credit_destination",
   reasonCode: null,
