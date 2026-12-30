@@ -57,9 +57,9 @@ export function NetworkView({
     previousContext.current = { mode, networkId, defaultBaseUrl };
   }, [mode, networkId, defaultBaseUrl]);
 
-  const handleMutationError = (err: unknown, fallback: string) => {
+  const handleMutationError = (err: unknown, fallback: string, context = "") => {
     const isAuthGuard = isOperatorGuardError(err);
-    const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
+    const msg = context + formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
     setErrorState({ message: msg, isAuthGuard });
     showToast(msg, isAuthGuard ? "warning" : "error");
   };
@@ -85,6 +85,30 @@ export function NetworkView({
     );
   };
 
+  const refreshMembers = () => {
+    queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
+    queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
+  };
+
+  const join = async (institutionId: string) => {
+    try {
+      await api.addNetworkMember(networkId, institutionId);
+    } catch (err) {
+      if (isOperatorGuardError(err)) {
+        throw err;
+      }
+      // Maybe only the reply was lost. Ask the registry: the cached networks are older than the join.
+      const current = await api.listNetworks().catch(() => {
+        throw new Error(
+          `${formatMutationError(err, "Failed to add member")} (the members of ${networkId} can't be read either, so ${institutionId} may have joined)`,
+        );
+      });
+      if (!current.find((n) => n.id === networkId)?.memberIds.includes(institutionId)) {
+        throw err;
+      }
+    }
+  };
+
   const registerMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
     mutationFn: async () => {
@@ -96,18 +120,26 @@ export function NetworkView({
         capabilities,
       });
       if (joinAfter) {
-        await api.addNetworkMember(networkId, created.id);
+        try {
+          await join(created.id);
+        } catch (err) {
+          const context = `${created.id} is registered. Joining ${networkId} failed: `;
+          return { created, joinFailure: { err, context } };
+        }
       }
-      return created;
+      return { created };
     },
-    onSuccess: () => {
-      setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
+    onSuccess: ({ created, joinFailure }) => {
+      if (joinFailure) {
+        // The picker offers the join alone, so nobody has to register again.
+        setExistingMemberId(created.id);
+        handleMutationError(joinFailure.err, "Failed to add member", joinFailure.context);
+      } else {
+        setErrorState(null);
+      }
     },
-    // The institution was created even if the auto-join failed, so refresh the
-    // picker source regardless of the join outcome.
     onSettled: () => {
+      refreshMembers();
       queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Registration failed"),
@@ -115,19 +147,27 @@ export function NetworkView({
 
   const addMemberMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
-    mutationFn: (institutionId: string) => api.addNetworkMember(networkId, institutionId),
+    mutationFn: join,
     onSuccess: () => {
       setErrorState(null);
       setExistingMemberId("");
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
     },
+    onSettled: refreshMembers,
     onError: (err) => handleMutationError(err, "Failed to add member"),
   });
 
   const directory = directoryQuery.data;
   const networks = networksQuery.data ?? [];
-  const memberIds = new Set((directory?.participants ?? []).map((p) => p.id));
+  // The directory has the active participants only; a suspended one is still a member.
+  const memberIds = new Set([
+    ...(networks.find((n) => n.id === networkId)?.memberIds ?? []),
+    ...(directory?.participants ?? []).map((p) => p.id),
+  ]);
+  // Demo runs without a connection, where its reads are paused but its joins are not.
+  const membersRead =
+    networksQuery.isSuccess &&
+    !networksQuery.isFetching &&
+    !(mode === "live" && networksQuery.isPaused);
   const availableToJoin = (institutionsQuery.data ?? []).filter((inst) => !memberIds.has(inst.id));
   const selectedExistingId =
     existingMemberId && availableToJoin.some((i) => i.id === existingMemberId)
@@ -225,15 +265,31 @@ export function NetworkView({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                disabled={!selectedExistingId || addMemberMutation.isPending}
-                onClick={() => selectedExistingId && addMemberMutation.mutate(selectedExistingId)}
-                className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Join {networkId}
-              </button>
+              {networksQuery.isError ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={networksQuery.isFetching}
+                    onClick={refreshMembers}
+                    className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    Read members again
+                  </button>
+                  <span className="text-slate-600 dark:text-slate-400">
+                    The members of {networkId} can&apos;t be read.
+                  </span>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!selectedExistingId || !membersRead || addMemberMutation.isPending}
+                  onClick={() => selectedExistingId && addMemberMutation.mutate(selectedExistingId)}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Join {networkId}
+                </button>
+              )}
             </div>
           )}
 
