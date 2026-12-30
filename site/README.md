@@ -44,7 +44,11 @@ python -m playwright install chromium
 python scripts/check-docs-browser.py
 ```
 
-The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps at six widths in light and dark themes, and Quickstart navigation to a local Cockpit stub. It also measures the text contrast of every page with axe-core, which `npm ci` installs, in both themes, with links and buttons at rest, hovered, focused and pressed. A browser failure writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
+The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps in light and dark themes, and Quickstart navigation to a local Cockpit stub. It looks for horizontal overflow on every page at eight widths. It also measures the text contrast of every page with axe-core, which `npm ci` installs, in both themes, with links and buttons at rest, hovered, focused and pressed. A failure names the page, theme, width and check, and writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
+
+To go from Quickstart into the real Cockpit, as the `site-cockpit` job does, build it for the proxy path too (in Bash `export VITE_BASE_PATH=/cockpit/ VITE_DEFAULT_MODE=live`, in PowerShell `$env:VITE_BASE_PATH = "/cockpit/"; $env:VITE_DEFAULT_MODE = "live"`) with `npm --prefix web ci` and `npm --prefix web run build`. Then run `python scripts/check-docs-browser.py --cockpit web/dist`. It serves both builds from one origin and needs no backend.
+
+With both builds in place, `npm --prefix site run check` runs all three checks.
 
 To follow the local Quickstart as CI does, commit your changes, build the site and run `python scripts/check-quickstart.py` with JDK 21 and Docker Compose. It runs every Bash block of the built page in one shell, in a clone of the last commit and a Compose project of its own, which it deletes afterwards. Stop your own stack first, since both use the same ports. The PowerShell blocks are not run.
 
