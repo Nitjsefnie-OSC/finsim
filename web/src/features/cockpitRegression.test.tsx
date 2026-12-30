@@ -9,6 +9,7 @@ import { NetworkView } from "@/features/network/NetworkView";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { TracesView } from "@/features/traces/TracesView";
 import { findTimeoutFaultForTarget, summarizeFaultTypes } from "@/features/workbench/topologyPresentation";
+import { loadedTrace } from "@/test/loadedTrace";
 
 const { api, showToast } = vi.hoisted(() => ({
   api: {
@@ -57,6 +58,8 @@ const duplicateFault: FaultRuleDto = {
   target: "bank-b",
   type: "DUPLICATE_DELIVERY",
 };
+
+const noEvents = loadedTrace({ transactionId: "tx-1", events: [] });
 
 const transfer: TransferResponse = {
   transactionId: "tx-cockpit-regression",
@@ -158,7 +161,7 @@ describe("Cockpit fault, trace, and network regressions", () => {
   });
 
   it("disables cURL copy in Demo Mode and reports Live Mode clipboard failures", async () => {
-    const demo = renderWithProviders(<TraceWaterfall mode="demo" transfer={transfer} />);
+    const demo = renderWithProviders(<TraceWaterfall mode="demo" transfer={transfer} traceQuery={noEvents} />);
     expect((screen.getByRole("button", { name: "Copy cURL" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("note").textContent).toContain("Live Mode only");
     demo.unmount();
@@ -167,7 +170,7 @@ describe("Cockpit fault, trace, and network regressions", () => {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("blocked")) },
     });
-    renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} />);
+    renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} traceQuery={noEvents} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy cURL" }));
     await waitFor(() =>
       expect(showToast).toHaveBeenCalledWith(
@@ -183,7 +186,7 @@ describe("Cockpit fault, trace, and network regressions", () => {
       configurable: true,
       value: { writeText },
     });
-    renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} />);
+    renderWithProviders(<TraceWaterfall mode="live" transfer={transfer} traceQuery={noEvents} />);
     expect((screen.getByRole("button", { name: "Copy cURL" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Copy cURL" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(

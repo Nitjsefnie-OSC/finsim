@@ -25,6 +25,7 @@ import { MutationAlert } from "@/components/shared/MutationAlert";
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { TopologyCanvas } from "@/features/workbench/TopologyCanvas";
 import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresentation";
 import {
@@ -171,17 +172,7 @@ export function WorkbenchView({
     queryFn: () => api.listFaults(),
   });
 
-  const traceQuery = useQuery({
-    queryKey: [
-      "trace",
-      mode,
-      apiBaseUrl,
-      activeTransfer?.transactionId,
-      activeTransfer?.state,
-    ],
-    queryFn: () => api.getTrace(activeTransfer!.transactionId),
-    enabled: Boolean(activeTransfer?.transactionId),
-  });
+  const traceQuery = useTransferTrace(mode, activeTransfer);
 
   const refreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
@@ -951,7 +942,7 @@ export function WorkbenchView({
         <TraceWaterfall
           mode={mode}
           transfer={activeTransfer}
-          trace={traceQuery.data}
+          traceQuery={traceQuery}
           onResolve={(id) => resolveMutation.mutate(id)}
           resolving={resolveMutation.isPending}
         />
