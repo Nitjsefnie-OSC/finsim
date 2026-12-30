@@ -400,6 +400,8 @@ function AppShell({
       <aside
         id="mobile-nav-drawer"
         aria-label="Mobile navigation"
+        // Closed, it is off screen, and Tab must not go there.
+        inert={!sidebarOpen}
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white p-3 shadow-2xl transition-transform duration-200 ease-in-out dark:border-slate-800 dark:bg-slate-900 md:hidden",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
