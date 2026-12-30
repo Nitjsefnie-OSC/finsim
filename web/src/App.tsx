@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { FinSimApiProvider, useFinSimApi } from "@/api/FinSimApiContext";
 import {
   clearStoredOperatorToken,
@@ -43,7 +44,7 @@ import {
   parseCockpitUrlState,
 } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
-import { resetDemoEngine } from "@/mocks/demoEngine";
+import { hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
 
 const PUBLIC_SITE_URL = (
   import.meta.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech"
@@ -266,15 +267,34 @@ function AppShell({
     showToast(`Switched to ${nextMode === "live" ? "Live API" : "Demo"} mode`, "info");
   };
 
-  const handleResetDemo = () => {
-    resetDemoEngine();
+  // A reset still waiting for its task ends with the Demo view: the callback changes the shell.
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(resetTimerRef.current), [mode]);
 
-    setActiveTransfer(null);
-    setPendingTxId(null);
-    setNetworkId("sandbox");
-    bumpScope();
-    queryClient.invalidateQueries();
-    showToast("Demo balances, faults, and history reset", "info");
+  const handleResetDemo = () => {
+    if (
+      hasDemoChanges() &&
+      !window.confirm(
+        "Reset Demo? This removes its payments, fault rules and added institutions, and restores the starting balances and virtual clock.",
+      )
+    ) {
+      return;
+    }
+    // A mutation reaches the Demo adapter some microtasks after its click. Resetting in a new task
+    // lets a change clicked just before Reset be queued first, so that the reset drops it.
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      resetDemoEngine();
+      // The views must be in the new scope before a dropped change reports its error.
+      flushSync(() => {
+        setActiveTransfer(null);
+        setPendingTxId(null);
+        setNetworkId("sandbox");
+        bumpScope();
+      });
+      queryClient.invalidateQueries();
+      showToast("Demo balances, faults, and history reset", "info");
+    }, 0);
   };
 
   const handleSaveLiveConnection = (trimmedUrl: string, trimmedToken: string) => {
