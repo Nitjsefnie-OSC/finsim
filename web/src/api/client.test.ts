@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Bodies the Spring application sent, kept by ResponseContractTests in finsim-api.
+import responses from "../../../contract/fixtures/api-responses.json";
 import { formatTimeAdvancedLabel } from "../features/traces/TraceWaterfall";
 import {
   ApiClientError,
@@ -438,6 +440,7 @@ describe("operator bearer token & Read-Only guard integration (#214)", () => {
   it("preserves HTTP 201 creation vs 200 replay status in createTransferWithMeta", async () => {
     const payload = {
       transactionId: "tx-meta-1",
+      networkId: "sandbox",
       state: "COMPLETED",
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
@@ -508,7 +511,7 @@ const directory = {
 };
 const fault = { target: "bank-b", type: "TIMEOUT" as const };
 const storedFault = { ...fault, faultId: "flt-1" };
-const summary = { ...payment, transactionId: "tx-1", state: "COMPLETED" };
+const summary = { ...payment, transactionId: "tx-1", networkId: "sandbox", state: "COMPLETED" };
 const transfer = {
   ...summary,
   stageHistory: [{ stage: "debit", outcome: "SUCCESS", at: "2026-01-01T00:00:00Z", details: null }],
@@ -578,6 +581,35 @@ describe("successful Live API answers (#355)", () => {
         status,
         code: "INVALID_RESPONSE",
       });
+    }
+  });
+
+  // The Cockpit switches to the network that a transfer names (#548).
+  it.each([
+    ["no networkId", undefined],
+    ["a blank networkId", " "],
+    ["a networkId that is no text", 7],
+  ])("refuses a transfer with %s in every answer that holds one", async (_name, networkId) => {
+    const holders = operations.filter(({ name }) => /Transfer/.test(name));
+    expect(holders).toHaveLength(5);
+    for (const { name, call } of holders) {
+      const body =
+        name === "listTransfers"
+          ? { items: [summary, { ...summary, networkId }], total: 2, limit: 20, offset: 0 }
+          : { ...transfer, networkId };
+      await expect(call(answerWith(JSON.stringify(body))), name).rejects.toMatchObject({
+        code: "INVALID_RESPONSE",
+      });
+    }
+  });
+
+  it("takes every document the API sent", async () => {
+    const sent = responses.filter(({ status }) => status < 400);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const { operation, body } of sent) {
+      const call = operations.find(({ name }) => name === operation)?.call;
+      expect(call, operation).toBeDefined();
+      await expect(call?.(answerWith(JSON.stringify(body))), operation).resolves.toEqual(body);
     }
   });
 

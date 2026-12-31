@@ -5,6 +5,7 @@
 export type ResponseShape = (value: unknown) => boolean;
 
 const text: ResponseShape = (value) => typeof value === "string";
+const filledText: ResponseShape = (value) => typeof value === "string" && value.trim() !== "";
 const count: ResponseShape = (value) => typeof value === "number";
 const flag: ResponseShape = (value) => typeof value === "boolean";
 
@@ -26,6 +27,7 @@ const account = documentWith({ institutionId: text, accountReference: text });
 
 const transferSummaryFields = {
   transactionId: text,
+  networkId: filledText, // the Cockpit switches to this network
   state: text,
   from: account,
   to: account,
