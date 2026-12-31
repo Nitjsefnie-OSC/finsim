@@ -29,7 +29,7 @@ jobs:
       run: |
         set -euo pipefail
         mkdir facts; json='Content-Type: application/json'
-        pay() { curl -sS -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: $1" \
+        pay() { curl -sS -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: drill-$1" \
           -d "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},\"money\":{\"amount\":\"$2\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}"; }
         run() { curl -sS "$B/api/v1/simulations/status" | jq -r .activeRunId; }
         run > facts/run1
@@ -40,8 +40,8 @@ jobs:
         pay second 25.50 | jq -r .transactionId > facts/second
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"bank-b","type":"TIMEOUT","stage":"CREDIT","behavior":"RESPONSE_LOST_AFTER_PROCESSING","times":1}'; echo
         pay unknown 40.00 | tee /dev/stderr | jq -r .transactionId > facts/unknown
-        curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | tee /dev/stderr | jq -r .authorizationId > facts/hold
-        curl -sS -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: capture' -d '{"amount":"40.00","finalCapture":false}'; echo
+        curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: drill-hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | tee /dev/stderr | jq -r .authorizationId > facts/hold
+        curl -sS -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-capture' -d '{"amount":"40.00","finalCapture":false}'; echo
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"atm-01","type":"DELAY","delayMs":5}'; echo
         curl -sS -X POST "$B/api/v1/simulations/snapshots" -H "$json" -d '{"name":"before-the-backup"}' | tee /dev/stderr | jq -r .snapshotId > facts/snapshot
         echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
@@ -57,7 +57,7 @@ jobs:
     - name: Back up while payments go on
       run: |
         set -euo pipefail
-        (for i in $(seq 400); do curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H 'Content-Type: application/json' -H "Idempotency-Key: load-$i" \
+        (for i in $(seq 400); do curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H 'Content-Type: application/json' -H "Idempotency-Key: drill-load-$i" \
           -d '{"from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"0.01","currency":"USD"},"reference":"load"}'; done > load.txt) & load=$!
         sleep 2; n0=$(wc -l < load.txt)
         time scripts/restore-drill.sh backup backup
@@ -102,11 +102,11 @@ jobs:
         echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
         echo "--- resolve the UNKNOWN transfer"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/transfers/$(<facts/unknown)/resolve"
         curl -sS "$B/api/v1/transfers/$(<facts/unknown)/trace"; echo
-        echo "--- capture and void the old hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: later' -d '{"amount":"10.00","finalCapture":false}'
-        curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/void" -H 'Idempotency-Key: void'
+        echo "--- capture and void the old hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-later' -d '{"amount":"10.00","finalCapture":false}'
+        curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/void" -H 'Idempotency-Key: drill-void'
         echo "--- the clock past the expiry of the hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/clock/advance" -H "$json" -d '{"advanceBy":"PT200H"}'; curl -sS "$B/api/v1/authorizations/$(<facts/hold)"; echo
         echo "--- the old key again, and a new payment"
-        for k in second new; do curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: $k" \
+        for k in second new; do curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: drill-$k" \
           -d "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},\"money\":{\"amount\":\"25.50\",\"currency\":\"USD\"},\"reference\":\"drill $k\"}"; done
         docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
         docker compose -f docker-compose.prod.yml logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
