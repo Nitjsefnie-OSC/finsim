@@ -102,7 +102,7 @@ class SimulationBenchmarkIntegrationTests {
 
   /** A failure of the cleanup is added to one of the benchmark as suppressed. */
   private static void runThenCleanUp(Runnable benchmark, Cleanup cleanup) {
-    try (cleanup) {
+    try (Cleanup ignored = () -> {}) {
       benchmark.run();
     }
   }
