@@ -28,6 +28,14 @@ The API began a new run. Beside the state listed in the [deployment guide](deplo
 - **The key of a completed payment.** Sent again, it made a second payment in the new run.
 - **Fault rules.** The list was empty, although the backup had one.
 
+## Sealed journal entries
+
+A journal entry is sealed by the number of the transaction that wrote it, and a new cluster counts from the start again. After this drill the new host had reached transaction 784, while the restored entries carry the numbers 761 to 1201. Before `V19__seal_restored_journal_entries.sql`, a transaction that got the number of an old entry could append balanced postings to it. `RestoredJournalSealingTests` restores two dumps into a fresh cluster, one with `COPY` and one with `INSERT` statements, as a role without superuser rights. It freezes the entries, moves the counter to their numbers and tries to append: every append is refused, and new entries work as before, also across savepoints.
+
+The migration compares the age of the row, which PostgreSQL counts in 32 bits. Freezing keeps the row's transaction number, so frozen entries stay sealed too. One case is left: the new cluster runs more than 2^31 (about 2.1 billion) transactions after the restore, and one of them gets exactly the number of a restored entry. Only a backup of a cluster that had run that many itself has such numbers.
+
+A data-only restore into a migrated database needs the triggers off, as it did before: the trigger sees an entry of another transaction and refuses its postings.
+
 ## Repeat it
 
 Use two disposable hosts and synthetic data, never the production host.
