@@ -1,0 +1,73 @@
+name: OSC adv payment load
+
+on:
+  workflow_dispatch:
+    inputs:
+      before_ref:
+        description: '40-character commit SHA to measure first'
+        required: true
+        type: string
+      target_ref:
+        description: '40-character commit SHA to compare with it'
+        required: true
+        type: string
+      profile:
+        default: baseline
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.before_ref }}
+        path: before
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.target_ref }}
+        path: after
+    - name: Provenance
+      run: for d in before after; do echo "$d checked-out SHA $(git -C $d rev-parse HEAD)"; done
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - uses: gradle/actions/setup-gradle@v6
+    - name: PostgreSQL 17
+      run: |
+        sudo apt-get install -y postgresql-common
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo apt-get install -y postgresql-17
+        sudo systemctl stop postgresql || true
+    - name: Measure in turns
+      env:
+        PG_BIN: /usr/lib/postgresql/17/bin
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        for round in 1 2; do
+          for side in before after; do
+            (cd $side && bash scripts/payment-load.sh "$PROFILE" > "$RUNNER_TEMP/$side-$round.log" 2>&1) || { tail -50 "$RUNNER_TEMP/$side-$round.log"; exit 1; }
+            cp $side/finsim-api/build/payment-load/$PROFILE/summary.json $side-$round.json
+          done
+        done
+    - name: Results
+      run: |
+        python3 - <<'PY'
+        import json
+        for side in ("before", "after"):
+            for n in (1, 2):
+                for r in json.load(open(f"{side}-{n}.json"))["results"]:
+                    s = r["sqlPerPayment"]
+                    print("ROW", side, n, r["work"], r["concurrency"], r["paymentsPerSecond"]["mean"],
+                          r["primaryMs"]["p50"], r["primaryMs"]["p95"], s["statements"], s["commits"], s["execution_ms"],
+                          round(r["leases"] / r["payments"], 2))
+        PY
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: payment-load
+        path: '*.json'
