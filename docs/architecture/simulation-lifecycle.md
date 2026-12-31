@@ -21,6 +21,17 @@ FinSim isolates mutable simulation runs without restarting JVMs or PostgreSQL co
 - **External institution state:** FinSim never mutates external participant banks or ATMs directly (`samples/bank-*`, `samples/atm-java`). External sample containers preserve their own in-memory balances/cassettes unless restarted independently.
 - **Recovering from `FAILED_RESTORE`:** Read-only endpoints (`GET /api/v1/simulations/status`, `GET /api/v1/clock`, `GET /api/v1/transfers/*`) remain available for diagnostics while mutating endpoints return `500 SIMULATION_RESTORE_FAILED`. Run `POST /api/v1/simulations/reset` to clear ephemeral state and start a fresh `ACTIVE` baseline run.
 
+### Snapshots and reset in the Cockpit
+
+The clock in the header opens a panel with **Save Snapshot**, **Restore** and **Reset Simulation**, for a Live simulation and for Demo Mode.
+
+- **A restore or a reset moves every client.** The Cockpit asks first. Afterwards it closes the open payment and reads transfers, faults, the clock and card holds of the new run, as it does when another client starts one.
+- **The list holds what this tab saved.** The API has no list of snapshots, so a reload empties it. A Live snapshot that is not listed can be restored by its ID. A snapshot ends when the server restarts, and is then shown without **Restore**.
+- **When the controls are locked.** All of them follow `finsim.simulation.control-enabled`, like the clock. Snapshots need an `ACTIVE` run. After a failed restore only the reset is offered.
+- **An unsettled transfer blocks a snapshot** with `409 RECONCILIATION_REQUIRED`. Resolve it first.
+- **Demo Mode follows the same rules in the browser.** A restore brings back balances, open card holds, fault rules with their random streams and the virtual clock, and starts a new session without payments. Institutions and networks stay. A snapshot ends with the page.
+- **Cards lists the holds of the current run that were made in this tab.** A hold that a restore brings back still reserves its money, but is not listed there.
+
 ### Fault generator replay
 
 The API captures active rules in [evaluation order](../contract-v1.md#overlapping-fault-rules). The position in the checksummed `faultRules` array is the saved rank. Restore replaces all rules and assigns ranks in array order, independent of insertion order and restore timestamps. Legacy snapshots use the array order actually saved, since earlier registration order cannot be inferred. The same-boot requirement still applies. New registrations follow all restored rules.

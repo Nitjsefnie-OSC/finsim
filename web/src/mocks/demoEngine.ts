@@ -17,6 +17,8 @@ import type {
   Network,
   NetworkDirectory,
   RegisterInstitutionRequest,
+  SimulationSnapshot,
+  SimulationTransition,
   TraceEventDto,
   TraceResponse,
   TransferResponse,
@@ -67,6 +69,7 @@ const SCALE_FACTOR = 100_000_000n;
 const MAX_EXCLUSIVE_AMOUNT_SCALED = 100_000_000_000_000n * SCALE_FACTOR; // < 10^14 (NUMERIC(22, 8))
 const MAX_IDENTIFIER_LENGTH = 64;
 const MAX_REFERENCE_LENGTH = 140;
+const MAX_SNAPSHOT_NAME_LENGTH = 128;
 
 type DemoExecutionStage =
   | "DEBIT_SOURCE"
@@ -139,7 +142,8 @@ interface DemoState {
   institutions: Institution[];
   networks: Network[];
   faults: FaultRuleDto[];
-  prngs: Map<string, () => number>;
+  /** The position in the random stream of each seeded rule. */
+  prngs: Map<string, number>;
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
   appliedLegs: Map<string, Set<"DEBIT" | "CREDIT" | "REVERSAL">>;
@@ -230,11 +234,21 @@ function createInitialState(): DemoState {
 
 let state: DemoState = createInitialState();
 
+/** What a restore brings back. The rest starts empty, as in a new run of the server. */
+type SavedDemoState = Pick<
+  DemoState,
+  "accounts" | "faults" | "prngs" | "holds" | "seq" | "faultSeq" | "virtualOffsetMs"
+>;
+
+/** They outlive a reset, as they do on the server, and end with the page. */
+const demoSnapshots = new Map<string, SavedDemoState>();
+const DEMO_BOOT_ID = "demo";
+
 export function resetDemoEngine(): void {
   state = createInitialState();
 }
 
-/** The session a Demo payment belongs to. A reload, another tab and a reset each have a new one. */
+/** The session a Demo payment belongs to. A reload, another tab, a reset and a restore each have a new one. */
 export function getDemoSession(): string {
   return state.session;
 }
@@ -245,14 +259,14 @@ export function hasDemoChanges(): boolean {
 }
 
 /**
- * Binds a change to the state it was requested in. If a reset replaces that state before the
+ * Binds a change to the state it was requested in. If a reset or a restore replaces that state before the
  * change runs, it is rejected instead of being applied to the new state.
  */
 export function bindDemoChange<T>(change: () => T): () => T {
   const requestedIn = state;
   return () => {
     if (state !== requestedIn) {
-      throw new DemoApiError(409, "DEMO_RESET", "Demo was reset before this change ran.");
+      throw new DemoApiError(409, "DEMO_RESET", "Demo was reset or restored before this change ran.");
     }
     const result = change();
     state.changed = true;
@@ -549,14 +563,13 @@ function normalizeCapabilities(capabilities: Capability[]): Capability[] {
   return Array.from(new Set(capabilities)).sort();
 }
 
-function createSeededPrng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/** Takes the next number of the random stream of a rule, which starts at its seed. */
+function nextRandom(faultId: string, seed: number): number {
+  const a = ((state.prngs.get(faultId) ?? seed >>> 0) + 0x6d2b79f5) | 0;
+  state.prngs.set(faultId, a);
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
 function shouldTriggerFault(rule: FaultRuleDto): boolean {
@@ -568,13 +581,7 @@ function shouldTriggerFault(rule: FaultRuleDto): boolean {
     return false;
   }
   if (rule.seed !== undefined && rule.seed !== null) {
-    const key = rule.faultId ?? "";
-    let prng = state.prngs.get(key);
-    if (!prng) {
-      prng = createSeededPrng(rule.seed);
-      state.prngs.set(key, prng);
-    }
-    return prng() < prob;
+    return nextRandom(rule.faultId ?? "", rule.seed) < prob;
   }
   return Math.random() < prob;
 }
@@ -1770,6 +1777,58 @@ export const demoEngine = {
       virtualNow: new Date(targetMs).toISOString(),
       drainedEvents: countExpiries(previousMs, targetMs),
     };
+  },
+
+  captureSnapshot(name: string): SimulationSnapshot {
+    const trimmedName = name.trim();
+    if (!trimmedName || trimmedName.length > MAX_SNAPSHOT_NAME_LENGTH) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        `Snapshot 'name' must have 1 to ${MAX_SNAPSHOT_NAME_LENGTH} characters.`,
+      );
+    }
+    const unsettled = Array.from(state.transfers.values()).filter((tx) => tx.state === "UNKNOWN");
+    if (unsettled.length > 0) {
+      throw new DemoApiError(
+        409,
+        "RECONCILIATION_REQUIRED",
+        `Resolve ${unsettled.map((tx) => tx.transactionId).join(", ")} before creating a snapshot`,
+      );
+    }
+    expireDueHolds();
+    const { accounts, faults, prngs, seq, faultSeq, virtualOffsetMs } = state;
+    const holds = new Map(Array.from(state.holds).filter(([, hold]) => isOpenHold(hold)));
+    const snapshotId = `snap-${String(demoSnapshots.size + 1).padStart(4, "0")}`;
+    demoSnapshots.set(
+      snapshotId,
+      structuredClone({ accounts, faults, prngs, holds, seq, faultSeq, virtualOffsetMs }),
+    );
+    return {
+      snapshotId,
+      name: trimmedName,
+      sourceRunId: state.session,
+      bootId: DEMO_BOOT_ID,
+      virtualTimestamp: new Date(virtualNowMs()).toISOString(),
+    };
+  },
+
+  restoreSnapshot(snapshotId: string): SimulationTransition {
+    const saved = demoSnapshots.get(snapshotId);
+    if (!saved) {
+      throw new DemoApiError(404, "SNAPSHOT_NOT_FOUND", `Snapshot '${snapshotId}' not found.`);
+    }
+    const { institutions, networks, seq, faultSeq } = state;
+    state = {
+      ...createInitialState(),
+      ...structuredClone(saved),
+      institutions,
+      networks,
+      // An ID that was used since then, or before a reset, is never used again.
+      seq: Math.max(seq, saved.seq),
+      faultSeq: Math.max(faultSeq, saved.faultSeq),
+    };
+    return { simulationRunId: state.session, lifecycleStatus: "ACTIVE" };
   },
 
   addFault(rule: FaultRuleDto): FaultRuleDto {

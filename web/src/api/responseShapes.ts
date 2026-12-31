@@ -116,6 +116,15 @@ export const clockAdvanceShape = documentWith({
   drainedEvents: count,
 });
 
+export const snapshotShape = documentWith({
+  snapshotId: filledText,
+  name: text,
+  bootId: text,
+  virtualTimestamp: text,
+});
+
+export const transitionShape = documentWith({ simulationRunId: filledText, lifecycleStatus: text });
+
 export const simulationStatusShape = documentWith({
   activeRunId: filledText,
   lifecycleStatus: text,

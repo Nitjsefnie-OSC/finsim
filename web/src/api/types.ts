@@ -256,9 +256,25 @@ export type SimulationLifecycleStatus = "ACTIVE" | "RESTORE_PENDING" | "FAILED_R
 /** The part of the status that says which run is active. */
 export interface SimulationStatus {
   activeRunId: string;
+  /** Changes when the server restarts, which ends every snapshot taken before. */
+  bootId?: string;
   lifecycleStatus: SimulationLifecycleStatus;
   /** Whether the simulation takes no new work, because a snapshot, a restore or a reset waits for it. */
   draining: boolean;
+}
+
+export interface SimulationSnapshot {
+  snapshotId: string;
+  name: string;
+  sourceRunId: string;
+  bootId: string;
+  virtualTimestamp: string;
+}
+
+/** The answer to a reset or a restore, which each start a new run. */
+export interface SimulationTransition {
+  simulationRunId: string;
+  lifecycleStatus: SimulationLifecycleStatus;
 }
 
 /** Exactly one of the two, as the API requires. */

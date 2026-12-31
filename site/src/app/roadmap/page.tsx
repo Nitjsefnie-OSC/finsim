@@ -170,7 +170,7 @@ const INTERFACES = [
   ["Targeted faults", "Yes", "Guarded", "Local", "Fault Rules", "/docs/fault-injection"],
   ["Virtual clock", "Yes", "Guarded advance", "Offline steps", "Clock header", "/docs/architecture"],
   ["Scenario replay", "Presets only", "No runner", "Offline", "Planned", "/quickstart#scenario"],
-  ["Snapshots and restore", "Reset only", "Guarded", "—", "Planned", 210],
+  ["Snapshots and restore", "Yes", "Guarded", "—", "Clock header", `${REPO_BLOB}/docs/architecture/simulation-lifecycle.md#snapshots-and-reset-in-the-cockpit`],
   ["Journal inspection", "—", "Planned", "—", "Planned", 172],
   ["Participant balances", "Yes", "Planned", "—", "Demo only", 211],
   ["Card holds and capture", "Yes", "Yes", "—", "Cards tab", `${REPO_BLOB}/docs/architecture/authorizations.md#follow-a-hold-in-the-cockpit`],
@@ -196,7 +196,6 @@ const ACCEPTED_DESIGNS = [
 
 const PLANNED_M2 = [
   { label: "Cockpit scenario import and replay comparison", href: `${REPO_ISSUES}/201`, refText: "#201" },
-  { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
   { label: "Interactive Cockpit ledger & balance inspector (core ledger shipped in #258; Live view depends on #171 and #172)", href: `${REPO_ISSUES}/211`, refText: "#211" },
   { label: "Hosted-demo transfer rate limits and prod DB cleanup (#177 follow-up)", href: `${REPO_ISSUES}/281`, refText: "#281" },

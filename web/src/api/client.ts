@@ -12,10 +12,12 @@ import {
   networkShape,
   type ResponseShape,
   simulationStatusShape,
+  snapshotShape,
   traceShape,
   transferOf,
   transferPageShape,
   transferShape,
+  transitionShape,
 } from "./responseShapes";
 import type {
   AdvanceClockRequest,
@@ -33,7 +35,9 @@ import type {
   Network,
   NetworkDirectory,
   RegisterInstitutionRequest,
+  SimulationSnapshot,
   SimulationStatus,
+  SimulationTransition,
   TraceResponse,
   TransferResponse,
   TransferPage,
@@ -45,6 +49,8 @@ export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
 export const OPERATOR_TOKEN_STORAGE_KEY = "finsim.operatorToken";
 /** A health or status check without an answer fails after this time; the state shown would be the last one until then. */
 const CHECK_TIMEOUT_MS = 10_000;
+/** A guard of their own protects these, so their success says nothing about the operator guard. */
+const SIMULATION_CONTROL_PATH = /^\/api\/v1\/(clock|simulations)\//;
 
 export interface CreateTransferResult {
   transfer: TransferResponse;
@@ -271,7 +277,7 @@ export function createFinSimApi(
       );
     }
 
-    if (isWrite && path !== "/api/v1/clock/advance") {
+    if (isWrite && !SIMULATION_CONTROL_PATH.test(path)) {
       emitApiAuthEvent({
         type: "mutation_succeeded",
         path,
@@ -585,6 +591,32 @@ export function createFinSimApi(
             method: "POST",
             body: JSON.stringify(req),
           });
+    },
+
+    captureSnapshot(name: string): Promise<SimulationSnapshot> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.captureSnapshot(name))
+        : requestJson<SimulationSnapshot>("/api/v1/simulations/snapshots", snapshotShape, {
+            method: "POST",
+            body: JSON.stringify({ name }),
+          });
+    },
+
+    restoreSnapshot(snapshotId: string): Promise<SimulationTransition> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.restoreSnapshot(snapshotId))
+        : requestJson<SimulationTransition>(
+            `/api/v1/simulations/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+            transitionShape,
+            { method: "POST" },
+          );
+    },
+
+    /** Live only. A Demo reset is not queued like a change, see `handleResetDemo` in the shell. */
+    resetSimulation(): Promise<SimulationTransition> {
+      return requestJson<SimulationTransition>("/api/v1/simulations/reset", transitionShape, {
+        method: "POST",
+      });
     },
   };
 }
