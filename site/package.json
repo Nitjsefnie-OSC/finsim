@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
-    "lint": "next lint"
+    "lint": "next lint",
+    "check": "python ../scripts/check-docs.py && python ../scripts/check-docs-browser.py && python ../scripts/check-docs-browser.py --cockpit ../web/dist"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",

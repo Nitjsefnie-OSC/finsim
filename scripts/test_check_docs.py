@@ -68,6 +68,20 @@ def _seed_valid_repo(root: Path) -> None:
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_invalid_example_names_its_file_and_field(self) -> None:
+        schema = {
+            "properties": {"money": {"properties": {"amount": {"type": "string"}}}},
+            "required": ["transactionId"],
+        }
+        for payload, reason in (
+            ({"transactionId": "tx", "money": {"amount": 100}}, "debit.money.amount: 100 is not of type 'string'"),
+            ({}, "debit: 'transactionId' is a required property"),
+        ):
+            self.assertEqual(
+                check_docs.example_errors(schema, "debit", payload),
+                ["site/src/lib/payment-example.json: " + reason],
+            )
+
     def test_valid_fixture_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
