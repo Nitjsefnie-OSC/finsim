@@ -81,6 +81,8 @@ export interface StageEntryDto {
 
 export interface TransferResponse {
   networkId: string;
+  /** The run it was sent in. A Demo payment has none: its session is the run. */
+  simulationRunId?: string;
   createdAt: string;
   updatedAt: string;
   transactionId: string;
@@ -247,6 +249,16 @@ export interface VirtualClockState {
   baseline: string;
   pendingEvents: number;
   controlEnabled: boolean;
+}
+
+export type SimulationLifecycleStatus = "ACTIVE" | "RESTORE_PENDING" | "FAILED_RESTORE";
+
+/** The part of the status that says which run is active. */
+export interface SimulationStatus {
+  activeRunId: string;
+  lifecycleStatus: SimulationLifecycleStatus;
+  /** Whether the simulation takes no new work, because a snapshot, a restore or a reset waits for it. */
+  draining: boolean;
 }
 
 /** Exactly one of the two, as the API requires. */

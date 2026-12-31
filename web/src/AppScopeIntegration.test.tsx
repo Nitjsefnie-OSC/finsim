@@ -9,6 +9,7 @@ import { App } from "./App";
 const api = vi.hoisted(() => ({
   listNetworks: vi.fn(),
   checkHealth: vi.fn(),
+  getSimulationStatus: vi.fn(),
   getNetworkDirectory: vi.fn(),
   listFaults: vi.fn(),
   addFault: vi.fn(),
@@ -85,6 +86,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   api.listNetworks.mockResolvedValue(networksFixture);
   api.checkHealth.mockResolvedValue(true);
+  api.getSimulationStatus.mockResolvedValue({ activeRunId: "run-1", lifecycleStatus: "ACTIVE", draining: false });
   api.getNetworkDirectory.mockResolvedValue({
     networkId: "sandbox",
     name: "Sandbox",

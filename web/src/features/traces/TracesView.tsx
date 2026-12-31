@@ -5,6 +5,7 @@ import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
+import type { SimulationRun } from "@/api/useSimulationRun";
 import {
   MutationAlert,
   mutationError,
@@ -31,6 +32,8 @@ interface TracesViewProps {
   /** Takes the failure of one. */
   onLeftResolveError?: (transactionId: string, error: unknown) => void;
   scopeEpoch?: number;
+  /** The active run of a Live simulation. */
+  run?: SimulationRun;
 
   onOpenLiveAuth?: () => void;
 }
@@ -47,6 +50,7 @@ export function TracesView({
   onLeftResolve,
   onLeftResolveError,
   scopeEpoch = 0,
+  run,
 
   onOpenLiveAuth,
 }: TracesViewProps) {
@@ -57,7 +61,7 @@ export function TracesView({
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [resolveErrorState, setResolveErrorState] = useState<MutationError | null>(null);
 
-  const { query: historyQuery, transfers: history, offset, setOffset, restart, shifted } = useTransferHistory(mode, networkId);
+  const { query: historyQuery, transfers: history, offset, setOffset, restart, shifted } = useTransferHistory(mode, networkId, scopeEpoch);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const selectionRequest = useRef(0);
   const detailRefreshVersion = useRef(0);
@@ -333,6 +337,7 @@ export function TracesView({
                 if (scope) resolveMutation.mutate({ id, scope });
               }}
               resolving={resolving}
+              run={run}
             />
           </>
         ) : (

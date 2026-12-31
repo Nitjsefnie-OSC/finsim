@@ -8,7 +8,7 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { App } from "./App";
 
 const { api, workbench } = vi.hoisted(() => ({
-  api: { listNetworks: vi.fn(), checkHealth: vi.fn(), getTransfer: vi.fn() },
+  api: { listNetworks: vi.fn(), checkHealth: vi.fn(), getSimulationStatus: vi.fn(), getTransfer: vi.fn() },
   workbench: {
     onTransferCreated: null as null | ((tx: TransferResponse) => void),
     onLeftResolve: null as null | ((tx: TransferResponse) => void),
@@ -83,6 +83,7 @@ beforeEach(() => {
   document.documentElement.classList.remove("dark");
   api.listNetworks.mockResolvedValue([]);
   api.checkHealth.mockResolvedValue(true);
+  api.getSimulationStatus.mockResolvedValue({ activeRunId: "run-1", lifecycleStatus: "ACTIVE", draining: false });
   api.getTransfer.mockResolvedValue(savedTransfer);
 });
 

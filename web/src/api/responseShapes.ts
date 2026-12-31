@@ -115,3 +115,9 @@ export const clockAdvanceShape = documentWith({
   virtualNow: text,
   drainedEvents: count,
 });
+
+export const simulationStatusShape = documentWith({
+  activeRunId: filledText,
+  lifecycleStatus: text,
+  draining: flag,
+});

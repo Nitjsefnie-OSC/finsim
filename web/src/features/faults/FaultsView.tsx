@@ -43,10 +43,12 @@ function isSafeSeedInput(raw: string): boolean {
 
 interface FaultsViewProps {
   mode: ConnectionMode;
+  /** Whether the mode, the server and its run are still those of the render that gave it. */
+  isCurrentScope?: () => boolean;
   onOpenLiveAuth?: () => void;
 }
 
-export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) {
+export function FaultsView({ mode: propMode, isCurrentScope = () => true, onOpenLiveAuth }: FaultsViewProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -86,6 +88,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
 
   const addMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ isCurrentScope }),
     mutationFn: (selectedTarget: string) => {
       const latest = getAuthoritativeQueryData<Institution[]>(queryClient, institutionsQueryKey);
       if (!latest || !selectedTarget || !latest.some((inst) => inst.id === selectedTarget)) {
@@ -110,27 +113,35 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
       setErrorState(null);
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
-    onError: (err) => handleMutationError(err, "Failed to add fault"),
+    onError: (err, _target, context) => {
+      if (context?.isCurrentScope()) handleMutationError(err, "Failed to add fault");
+    },
   });
 
   const deleteMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ isCurrentScope }),
     mutationFn: (faultId: string) => api.deleteFault(faultId),
     onSuccess: () => {
       setErrorState(null);
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
-    onError: (err) => handleMutationError(err, "Failed to remove fault"),
+    onError: (err, _faultId, context) => {
+      if (context?.isCurrentScope()) handleMutationError(err, "Failed to remove fault");
+    },
   });
 
   const clearAllMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ isCurrentScope }),
     mutationFn: () => api.clearFaults(),
     onSuccess: () => {
       setErrorState(null);
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
-    onError: (err) => handleMutationError(err, "Failed to clear faults"),
+    onError: (err, _none, context) => {
+      if (context?.isCurrentScope()) handleMutationError(err, "Failed to clear faults");
+    },
   });
 
   const faults = faultsQuery.data ?? [];
