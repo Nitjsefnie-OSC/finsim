@@ -16,7 +16,7 @@ interface PageEnds {
  * added or removed above a page moves the rows of that page. Each page after the first is therefore read with
  * the transfer before it, which has to be the last one of the page before.
  */
-export function useTransferHistory(mode: ConnectionMode, networkId: string) {
+export function useTransferHistory(mode: ConnectionMode, networkId: string, scopeEpoch: number) {
   const { api, apiBaseUrl } = useFinSimApi(mode);
   const queryClient = useQueryClient();
   const [offset, setOffset] = useState(0);
@@ -24,7 +24,7 @@ export function useTransferHistory(mode: ConnectionMode, networkId: string) {
   useEffect(() => {
     setOffset(0);
     setVisited({});
-  }, [mode, apiBaseUrl, networkId]);
+  }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
   const overlap = offset > 0 ? 1 : 0;
   const query = useQuery({

@@ -139,6 +139,8 @@ Reset restores a configured baseline fixture, defined with the existing `finsim/
 
 Restore creates a new run and never rewinds or deletes the source run. `durationMs` is measured and diagnostic, not a guarantee. The status endpoint distinguishes a healthy active run from `FAILED_RESTORE` and exposes `controlEnabled`.
 
+**Run of a transfer ([#565](https://github.com/mhnuk2007/finsim/issues/565)).** `Transfer` and `TransferSummary` responses name the run a transfer was created in, in the optional, read-only field `simulationRunId`. A client compares it with `activeRunId` to tell a payment of the active run from history. The comparison is a check before a request and no guard inside it: another client can start a run between the two. A client must therefore not replay a request on the strength of it. That needs the server to accept a request only for an expected run.
+
 All mutating endpoints use the guard from ADR 0003, `finsim.simulation.control-enabled` (`false` by default in `application-prod.yml`), returning `403 SIMULATION_CONTROL_DISABLED` when disabled.
 
 | Error code | HTTP | Meaning |

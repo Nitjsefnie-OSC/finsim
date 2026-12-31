@@ -31,6 +31,7 @@ import {
   subscribeApiAuthEvents,
 } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
+import { useSimulationRun } from "@/api/useSimulationRun";
 import { VirtualClockWidget } from "@/components/clock/VirtualClockWidget";
 import { LiveApiControl } from "@/components/live/LiveApiControl";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
@@ -65,6 +66,15 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
 
 const DEFAULT_MODE: ConnectionMode =
   import.meta.env.VITE_DEFAULT_MODE === "live" ? "live" : "demo";
+
+/** What a reset or a restore replaces. Networks and institutions belong to no run. */
+const RUN_QUERIES = ["transfers", "transfer", "trace", "faults", "clock", "card"];
+
+interface RunChange {
+  before: string;
+  now: string;
+  closedPayment?: string;
+}
 
 interface AppShellProps {
   tab: TabId;
@@ -263,6 +273,22 @@ function AppShell({
     });
   };
   const bumpScope = () => setScopeEpoch((n) => n + 1);
+
+  const [runChange, setRunChange] = useState<RunChange | null>(null);
+  useEffect(() => setRunChange(null), [mode, apiBaseUrl]);
+  const run = useSimulationRun(activeTransfer, (before, now) => {
+    // One of another run was opened as history, or was already sent in the new run.
+    const isKept = Boolean(activeTransfer?.simulationRunId && activeTransfer.simulationRunId !== before);
+    if (!isKept) setActiveTransfer(null);
+    bumpScope();
+    RUN_QUERIES.forEach((key) => void queryClient.resetQueries({ queryKey: [key] }));
+    setRunChange((earlier) => ({
+      before,
+      now,
+      closedPayment: (isKept ? undefined : activeTransfer?.transactionId) ?? earlier?.closedPayment,
+    }));
+  });
+
   const upsertTransferInScope = (tx: TransferResponse) => {
     if (!isCurrentScope()) {
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
@@ -590,7 +616,11 @@ function AppShell({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Virtual Clock Readout & Controls */}
-            <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
+            <VirtualClockWidget
+              mode={mode}
+              apiBaseUrl={apiBaseUrl}
+              isCurrentScope={isCurrentScope}
+            />
 
             {/* Dual-Mode Switcher */}
             <div
@@ -680,6 +710,7 @@ function AppShell({
               onDismiss={() => setPendingTxId(null)}
             />
           )}
+          {runChange && <SimulationRunChanged change={runChange} onDismiss={() => setRunChange(null)} />}
           {lesson && mode === "live" && (
             <LessonNeedsDemo
               onOpenDemo={() => {
@@ -699,6 +730,7 @@ function AppShell({
               onLeftResolveError={failLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
+              run={run}
               lesson={lesson && mode === "demo"}
               onCloseLesson={() => setLesson(false)}
               onRestartDemo={handleResetDemo}
@@ -730,12 +762,17 @@ function AppShell({
               onLeftResolve={finishLeftResolve}
               onLeftResolveError={failLeftResolve}
               scopeEpoch={scopeEpoch}
+              run={run}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
           {tab === "faults" && (
-            <FaultsView mode={mode} onOpenLiveAuth={handleOpenLiveAuth} />
+            <FaultsView
+              mode={mode}
+              isCurrentScope={isCurrentScope}
+              onOpenLiveAuth={handleOpenLiveAuth}
+            />
           )}
           {tab === "network" && (
             <NetworkView
@@ -780,6 +817,41 @@ function UnavailableDemoPayment({
           {expired
             ? "It belonged to a Demo session that has ended or runs in another tab. Demo payments are kept in one tab until a reload or a Reset. A payment of this session can have the same ID, and it is another one."
             : "This Demo session has no payment with this ID."}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+function SimulationRunChanged({ change, onDismiss }: { change: RunChange; onDismiss: () => void }) {
+  const { before, now, closedPayment } = change;
+  return (
+    <div
+      role="status"
+      aria-label={`The simulation run changed from ${before} to ${now}`}
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">
+          The simulation run changed from <span className="font-mono">{before}</span> to{" "}
+          <span className="font-mono">{now}</span>
+        </p>
+        {closedPayment && (
+          <p>
+            Payment <span className="font-mono">{closedPayment}</span> was closed. Look it up by its ID in
+            Traces to see it again.
+          </p>
+        )}
+        <p>
+          The simulation was reset or restored. If you had just sent a request, check its result before you
+          send it again.
         </p>
       </div>
       <button

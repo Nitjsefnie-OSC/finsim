@@ -81,10 +81,12 @@ interface UnknownEvidenceProps {
   events: TraceEventDto[] | undefined;
   onResolve?: (transactionId: string) => void;
   resolving?: boolean;
+  /** Why Resolve has to wait. */
+  resolveHold?: string;
 }
 
 /** What is known of an UNKNOWN transfer, leg by leg, and how one that was UNKNOWN came out of it. */
-export function UnknownEvidence({ mode, transfer, events, onResolve, resolving }: UnknownEvidenceProps) {
+export function UnknownEvidence({ mode, transfer, events, onResolve, resolving, resolveHold }: UnknownEvidenceProps) {
   const evidence = events ? readEvidence(transfer.transactionId, events) : null;
 
   if (transfer.state !== "UNKNOWN") {
@@ -126,15 +128,19 @@ export function UnknownEvidence({ mode, transfer, events, onResolve, resolving }
         </div>
       </div>
       {onResolve && (
-        <button
-          type="button"
-          disabled={resolving}
-          onClick={() => onResolve(transfer.transactionId)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition motion-reduce:transition-none hover:bg-amber-400 disabled:opacity-50"
-        >
-          <RefreshCw className={cn("h-3.5 w-3.5", resolving && "animate-spin motion-reduce:animate-none")} />
-          {resolving ? "Resolving..." : "Resolve Transfer"}
-        </button>
+        <div className="flex max-w-60 flex-col items-end gap-1 text-right text-[11px] text-amber-800 dark:text-amber-200">
+          <button
+            type="button"
+            disabled={resolving || resolveHold !== undefined}
+            aria-describedby={resolveHold ? "resolve-hold" : undefined}
+            onClick={() => onResolve(transfer.transactionId)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition motion-reduce:transition-none hover:bg-amber-400 disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", resolving && "animate-spin motion-reduce:animate-none")} />
+            {resolving ? "Resolving..." : "Resolve Transfer"}
+          </button>
+          {resolveHold && <p id="resolve-hold">{resolveHold}</p>}
+        </div>
       )}
     </section>
   );

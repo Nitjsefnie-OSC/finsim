@@ -143,6 +143,29 @@ class ResponseContractTests {
   }
 
   @Test
+  @DisplayName("Issue #565: a transfer names the run it was created in, also after a reset")
+  void transfersNameTheirRun() throws Exception {
+    String run = lifecycleService.status().activeRunId();
+    String body = TRANSFER.formatted("10");
+    JsonNode created = check("createTransfer", 201, post(TRANSFERS, "contract-run", body));
+    JsonNode replayed = check("createTransfer", 200, post(TRANSFERS, "contract-run", body));
+    lifecycleService.resetToBaseline();
+
+    String id = created.get("transactionId").asString();
+    JsonNode read = check("getTransfer", 200, get("/api/v1/transfers/" + id));
+    JsonNode page =
+        check("listTransfers", 200, get("/api/v1/transfers?simulationRunId=" + run + "&limit=1"));
+    JsonNode next = check("createTransfer", 201, post(TRANSFERS, "contract-run", body));
+
+    assertThat(List.of(created, replayed, read, page.at("/items/0")))
+        .extracting(transfer -> transfer.path("simulationRunId").asString(""))
+        .containsOnly(run);
+    assertThat(next.path("simulationRunId").asString(""))
+        .isEqualTo(lifecycleService.status().activeRunId())
+        .isNotEqualTo(run);
+  }
+
+  @Test
   @DisplayName("Issue #361: reset, restore and clock responses match the contract, failed or not")
   void simulationResponsesMatchTheContract() throws Exception {
     String advance = "/api/v1/clock/advance";
