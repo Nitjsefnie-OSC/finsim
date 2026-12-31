@@ -100,20 +100,54 @@ describe("the outcome of a payment (#303)", () => {
     await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(2));
   });
 
-  const credit = (idempotentReplay?: boolean, status = "COMPLETED"): TraceEventDto => ({
+  const credit = (
+    idempotentReplay?: boolean,
+    { status = "COMPLETED", target = "bank-b", ...request }: Record<string, unknown> = {},
+  ): TraceEventDto => ({
     kind: "OUTBOUND_CALL",
     at: "2026-01-01T00:00:00Z",
     stage: "CREDIT_LEG",
-    target: "bank-b",
-    request: { transactionId: "tx-1", leg: "CREDIT", money: { amount: "25.00", currency: "USD" } },
+    target: String(target),
+    request: {
+      transactionId: "tx-1",
+      leg: "CREDIT",
+      accountReference: "ACC-2",
+      money: { amount: "25.00", currency: "USD" },
+      reference: "OUTCOME",
+      ...request,
+    },
     response: { status, idempotentReplay },
   });
+  const debit = (idempotentReplay: boolean) =>
+    credit(idempotentReplay, { target: "bank-a", leg: "DEBIT", accountReference: "ACC-1" });
+  const query = (paymentStatus: string): TraceEventDto => ({
+    ...credit(),
+    request: { method: "GET", path: "/finsim/v1/payments/tx-1?leg=CREDIT" },
+    response: { status: 200, paymentStatus },
+  });
+  const rejected = { status: "REJECTED" };
   it.each<[string, TraceEventDto[] | Error, boolean]>([
-    ["two deliveries with one effect", [credit(false), credit(true)], true],
+    ["two deliveries with one effect", [debit(false), credit(false), credit(true)], true],
+    ["a status query that agrees", [credit(false), credit(true), query("COMPLETED")], true],
     ["one delivery", [credit(false)], false],
     ["two that were both applied", [credit(false), credit(false)], false],
     ["a repeat alone", [credit(true)], false],
-    ["two refusals", [credit(false, "REJECTED"), credit(true, "REJECTED")], false],
+    ["a repeat before the original", [credit(true), credit(false)], false],
+    ["two refusals", [credit(false, rejected), credit(true, rejected)], false],
+    ["another effect after the repeat", [credit(false), credit(true), credit(false)], false],
+    ["another effect before the repeat", [credit(false), credit(false), credit(true)], false],
+    ["an original without a mark", [credit(), credit(true)], false],
+    ["a repeat of the debit", [debit(false), debit(true), credit(false)], false],
+    ["a repeat at another bank", [credit(false), credit(true, { target: "bank-c" })], false],
+    ["both at another bank", [credit(false, { target: "bank-c" }), credit(true, { target: "bank-c" })], false],
+    ["a repeat to another account", [credit(false), credit(true, { accountReference: "ACC-3" })], false],
+    ["a repeat with another amount", [credit(false), credit(true, { money: { amount: "26.00", currency: "USD" } })], false],
+    ["a repeat in another currency", [credit(false), credit(true, { money: { amount: "25.00", currency: "EUR" } })], false],
+    ["a repeat with another reference", [credit(false), credit(true, { reference: "OTHER" })], false],
+    ["a repeat of another transaction", [credit(false), credit(true, { transactionId: "tx-2" })], false],
+    ["another transaction beside it", [credit(false), credit(true), credit(false, { transactionId: "tx-2" })], false],
+    ["a reversal after it", [credit(false), credit(true), credit(false, { transactionId: "tx-1-rev" })], false],
+    ["a status query that disagrees", [credit(false), credit(true), query("REJECTED")], false],
     ["no trace", new Error("offline"), false],
   ])("calls a duplicate delivery verified only by its trace: %s", async (_what, events, isVerified) => {
     const transfer = { ...pay("25.00"), transactionId: "tx-1" };

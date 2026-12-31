@@ -355,7 +355,7 @@ export function WorkbenchView({
     const events = await api.getTrace(transactionId).then((trace) => trace.events, () => []);
     if (!isSameScope()) return;
     const outcome = message.replace(/\.$/, "");
-    if (showsDuplicateDelivery(transactionId, events)) {
+    if (showsDuplicateDelivery(transfer, events)) {
       showToast(`${outcome}. The trace shows a second delivery that was not applied again.`, type);
     } else {
       showToast(
