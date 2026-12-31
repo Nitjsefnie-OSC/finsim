@@ -1,4 +1,10 @@
-import type { FaultBehavior, FaultStage, FaultType, TransferState } from "@/api/types";
+import type {
+  FaultBehavior,
+  FaultStage,
+  FaultType,
+  InstitutionStatus,
+  TransferState,
+} from "@/api/types";
 import { cn } from "@/lib/utils";
 
 const STATE_STYLES: Record<TransferState, string> = {
@@ -79,6 +85,21 @@ export function FaultBadge({
           LOST_ACK
         </span>
       )}
+    </span>
+  );
+}
+
+export function InstitutionStatusBadge({ status }: { status: InstitutionStatus }) {
+  return (
+    <span
+      className={cn(
+        "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+        status === "ACTIVE"
+          ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+          : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+      )}
+    >
+      {status}
     </span>
   );
 }

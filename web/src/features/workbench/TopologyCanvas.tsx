@@ -22,6 +22,7 @@ import {
   summarizeFaultTypes,
   type StatusPillInfo,
 } from "@/features/workbench/topologyPresentation";
+import { InstitutionStatusBadge } from "@/components/shared/StateBadge";
 import { cn, formatMoney } from "@/lib/utils";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 
@@ -58,6 +59,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
     onQuickToggleTimeout,
     isStacked,
   } = data;
+  const isSuspended = institution.status === "SUSPENDED";
   const timeoutAction = faults.some((fault) => fault.type === "TIMEOUT")
     ? "Clear TIMEOUT"
     : "+ Inject TIMEOUT";
@@ -68,9 +70,11 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
         "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
         hasFault
           ? "border-rose-500 shadow-rose-500/10 ring-1 ring-rose-500"
-          : isSource || isDest
-            ? "border-emerald-500 shadow-emerald-500/10 ring-1 ring-emerald-500"
-            : "border-slate-200 dark:border-slate-800",
+          : isSuspended
+            ? "border-amber-500 shadow-amber-500/10 ring-1 ring-amber-500"
+            : isSource || isDest
+              ? "border-emerald-500 shadow-emerald-500/10 ring-1 ring-emerald-500"
+              : "border-slate-200 dark:border-slate-800",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -79,6 +83,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
           {institution.id}
         </span>
         <div className="flex flex-wrap items-center justify-end gap-1">
+          {isSuspended && <InstitutionStatusBadge status={institution.status} />}
           {hasFault &&
             summarizeFaultTypes(faults).map(({ type, count }) => (
               <span

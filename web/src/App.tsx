@@ -319,7 +319,7 @@ function AppShell({
     if (
       hasDemoChanges() &&
       !window.confirm(
-        "Reset Demo? This removes its payments, fault rules and added institutions, and restores the starting balances and virtual clock.",
+        "Reset Demo? This removes its payments, fault rules and added institutions and networks, and restores the starting banks, balances and virtual clock.",
       )
     ) {
       return;
