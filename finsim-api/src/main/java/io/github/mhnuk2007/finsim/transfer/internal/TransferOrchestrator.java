@@ -11,6 +11,7 @@ import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.faults.FaultService.TrackedUses;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
@@ -161,6 +162,18 @@ public class TransferOrchestrator {
   }
 
   public Transfer orchestrate(
+      String transactionId,
+      String networkId,
+      String idempotencyKey,
+      CreateTransferRequest request,
+      boolean settlesAuthorizationHold) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return orchestrateTracked(
+          transactionId, networkId, idempotencyKey, request, settlesAuthorizationHold);
+    }
+  }
+
+  private Transfer orchestrateTracked(
       String transactionId,
       String networkId,
       String idempotencyKey,
@@ -444,6 +457,12 @@ public class TransferOrchestrator {
   }
 
   public Transfer resolve(Transfer transfer) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return resolveTracked(transfer);
+    }
+  }
+
+  private Transfer resolveTracked(Transfer transfer) {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return transfer;
     }
@@ -1088,6 +1107,13 @@ public class TransferOrchestrator {
 
   public void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+    if (faultService != null) {
+      faultService.confirmUses();
+    }
+  }
+
+  private TrackedUses trackFaultUses() {
+    return faultService != null ? faultService.trackUses() : null;
   }
 
   private void recordLedgerReversal(Transfer transfer, Institution fromInst) {

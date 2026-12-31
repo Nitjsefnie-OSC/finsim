@@ -9,6 +9,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleEntity;
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleRepository;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
@@ -29,7 +32,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
 
 class FaultServiceTest {
@@ -95,6 +100,64 @@ class FaultServiceTest {
     assertThat(decision.triggered()).isTrue();
     assertThat(decision.faultType()).isEqualTo(FaultType.TIMEOUT);
     verify(repository, times(2)).decrementRemainingCountIfPositive(eq("f-2"), any());
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #99: each unconfirmed use of a rule is given back once, a confirmed one never")
+  void closingGivesBackEachUnconfirmedUseOnce() {
+    FaultRuleEntity rule =
+        new FaultRuleEntity("f-4", "bank-b", FaultType.TIMEOUT, null, 1.0, 3, null, NOW);
+    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
+    when(repository.decrementRemainingCountIfPositive(eq("f-4"), any())).thenReturn(1);
+
+    var uses = faultService.trackUses();
+    faultService.evaluateOutboundCall("bank-b");
+    faultService.confirmUses();
+    faultService.evaluateOutboundCall("bank-b");
+    faultService.evaluateOutboundCall("bank-b");
+    uses.close();
+    uses.close();
+
+    verify(repository, times(2)).incrementRemainingCount("f-4", NOW, NOW);
+  }
+
+  @Test
+  @DisplayName("Issue #99: a count that can't be given back is logged and the first error stays")
+  void failedGiveBackIsLoggedBehindTheFirstError() {
+    FaultRuleEntity first =
+        new FaultRuleEntity("f-5", "bank-a", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
+    FaultRuleEntity second =
+        new FaultRuleEntity("f-6", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
+    when(repository.findByTargetInstitutionIgnoreCase("bank-a")).thenReturn(List.of(first));
+    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(second));
+    when(repository.decrementRemainingCountIfPositive(any(), any())).thenReturn(1);
+    when(repository.incrementRemainingCount(eq("f-5"), any(), any()))
+        .thenThrow(new DataAccessResourceFailureException("connection lost"));
+    var failure = new IllegalStateException("save failed");
+    var log = (Logger) LoggerFactory.getLogger(FaultService.class);
+    var logged = new ListAppender<ILoggingEvent>();
+    logged.start();
+    log.addAppender(logged);
+
+    try {
+      assertThatThrownBy(
+              () -> {
+                try (var ignored = faultService.trackUses()) {
+                  faultService.evaluateOutboundCall("bank-a");
+                  faultService.evaluateOutboundCall("bank-b");
+                  throw failure;
+                }
+              })
+          .isSameAs(failure);
+    } finally {
+      log.detachAppender(logged);
+    }
+
+    assertThat(logged.list)
+        .singleElement()
+        .satisfies(event -> assertThat(event.getFormattedMessage()).contains("f-5"));
+    verify(repository).incrementRemainingCount("f-6", NOW, NOW);
   }
 
   @Test
