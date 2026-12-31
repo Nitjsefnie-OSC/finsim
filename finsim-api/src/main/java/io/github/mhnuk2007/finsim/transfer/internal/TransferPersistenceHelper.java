@@ -68,6 +68,7 @@ public class TransferPersistenceHelper {
     } else {
       entity = TransferEntity.from(SimulationRunContext.resolveRunId(runContext), transfer);
     }
+    transfer.recordSimulationRunId(entity.getSimulationRunId());
 
     if (transfer.settlesAuthorizationHold()) {
       // Flush each piece of capture evidence before the authorization owner checks its version.

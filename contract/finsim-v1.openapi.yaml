@@ -1402,6 +1402,10 @@ components:
       required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
       properties:
         networkId: { type: string }
+        simulationRunId:
+          type: string
+          description: The simulation run the transfer was created in. A reset or a restore starts another run and never changes this value. Older servers omit it.
+          examples: [run-ef567890]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         transactionId: { type: string }
@@ -1436,6 +1440,10 @@ components:
       required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
       properties:
         networkId: { type: string }
+        simulationRunId:
+          type: string
+          description: The simulation run the transfer was created in. A reset or a restore starts another run and never changes this value. Older servers omit it.
+          examples: [run-ef567890]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         transactionId: { type: string }
