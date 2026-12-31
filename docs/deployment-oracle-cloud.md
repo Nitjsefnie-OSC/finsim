@@ -323,8 +323,21 @@ The `pgdata` volume lives on this VM only. A backup counts once it is on another
    It refuses a damaged backup and a database that has tables already. It restores the dump, compares the database with the inventory, checks that every journal entry balances, starts the stack, and prints how long that took and how old the backup was. Point the domain at the new host only after this.
 4. **Keep the old host stopped.** Two deployments must not go on from one database.
 
-A restored deployment begins a new run, as after any restart of the API. What that means for the state you had:
+### State after a restore
 
-@@STATE@@
+The API begins a new run, as after any restart. The database brings history back, not the state in memory:
+
+| State | After the restore |
+|---|---|
+| Transfers, traces and journals of earlier runs | Kept, and readable as before |
+| Institutions, networks and memberships | Kept |
+| Account balances | The new run opens with the configured baseline |
+| Fault rules | Cleared. Add the ones you need again |
+| Snapshots | Refused with `422 SNAPSHOT_INCOMPATIBLE`, since they belong to the old boot. Take new ones |
+| Virtual clock and scheduled callbacks | The clock starts at its baseline with nothing scheduled |
+| Open authorizations | Out of reach for the API (`404`), and they no longer expire. Authorize again |
+| Idempotency keys | Valid in their own run only: an old key sends a **new** payment. Do not replay requests from before the restore |
+| Transfers that were `UNKNOWN` | Do not resolve them against banks that lost their memory. A bank that no longer knows the debit makes the transfer `REJECTED`, although the money had moved. Read the trace instead |
+| Sample banks and ATM | Start with their fixtures. A bank of your own keeps what it stores itself |
 
 [Restore drill](restore-drill.md) records the last time these steps were tried, and how to repeat it.
