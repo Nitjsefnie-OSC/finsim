@@ -58,6 +58,26 @@ export const traceShape = documentWith({
   events: listOf(documentWith({ at: text, kind: text })),
 });
 
+export const authorizationShape = documentWith({
+  authorizationId: filledText,
+  networkId: filledText,
+  from: account,
+  to: account,
+  currency: text,
+  state: text,
+  authorizedAmount: text,
+  capturedAmount: text,
+  voidedAmount: text,
+  remainingHold: text,
+  expiresAt: text,
+  captureTransferIds: listOf(text),
+});
+
+/** The Cockpit follows the transfer of a capture, so its answer has to name it. */
+export const captureShape: ResponseShape = (value) =>
+  authorizationShape(value) &&
+  documentWith({ captureTransferId: filledText, captureTransferState: text })(value);
+
 export const institutionShape = documentWith({
   id: text,
   name: text,

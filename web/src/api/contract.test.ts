@@ -50,6 +50,7 @@ describe("types.ts and the shared contract", () => {
   it.each([
     ["TransferState", schemas.TransferState],
     ["PendingAction", schemas.Transfer.properties.pendingAction],
+    ["AuthorizationState", schemas.Authorization.properties.state],
     ["TraceEventKind", schemas.TraceEvent.properties.kind],
     ["FaultType", schemas.FaultRule.properties.type],
     ["FaultStage", schemas.FaultRule.properties.stage],

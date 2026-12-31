@@ -1,6 +1,8 @@
 import { bindDemoChange, DemoApiError, demoEngine } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
 import {
+  authorizationShape,
+  captureShape,
   clockAdvanceShape,
   clockShape,
   directoryShape,
@@ -17,6 +19,9 @@ import {
 import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
+  AuthorizationResponse,
+  AuthorizeRequest,
+  CaptureAuthorizationRequest,
   ConnectionMode,
   CreateNetworkRequest,
   CreateTransferRequest,
@@ -504,6 +509,56 @@ export function createFinSimApi(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/resolve`,
             transferOf(transactionId),
             { method: "POST" },
+          );
+    },
+
+    authorize(idempotencyKey: string, body: AuthorizeRequest): Promise<AuthorizationResponse> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.authorize(idempotencyKey, body))
+        : requestJson<AuthorizationResponse>("/api/v1/authorizations", authorizationShape, {
+            method: "POST",
+            headers: { "Idempotency-Key": idempotencyKey },
+            body: JSON.stringify(body),
+          });
+    },
+
+    getAuthorization(authorizationId: string): Promise<AuthorizationResponse> {
+      return isDemo
+        ? wrapDemo(() => demoEngine.getAuthorization(authorizationId))
+        : requestJson<AuthorizationResponse>(
+            `/api/v1/authorizations/${encodeURIComponent(authorizationId)}`,
+            authorizationShape,
+          );
+    },
+
+    captureAuthorization(
+      authorizationId: string,
+      idempotencyKey: string,
+      body: CaptureAuthorizationRequest,
+    ): Promise<AuthorizationResponse> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.captureAuthorization(authorizationId, idempotencyKey, body))
+        : requestJson<AuthorizationResponse>(
+            `/api/v1/authorizations/${encodeURIComponent(authorizationId)}/capture`,
+            captureShape,
+            {
+              method: "POST",
+              headers: { "Idempotency-Key": idempotencyKey },
+              body: JSON.stringify(body),
+            },
+          );
+    },
+
+    voidAuthorization(
+      authorizationId: string,
+      idempotencyKey: string,
+    ): Promise<AuthorizationResponse> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.voidAuthorization(authorizationId, idempotencyKey))
+        : requestJson<AuthorizationResponse>(
+            `/api/v1/authorizations/${encodeURIComponent(authorizationId)}/void`,
+            authorizationShape,
+            { method: "POST", headers: { "Idempotency-Key": idempotencyKey } },
           );
     },
 

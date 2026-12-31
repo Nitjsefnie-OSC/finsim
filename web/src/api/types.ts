@@ -1,8 +1,8 @@
 /**
  * TypeScript contracts mirroring FinSim backend DTOs 1:1:
- * - finsim-api: TransferDtos, FaultRuleDto
+ * - finsim-api: TransferDtos, AuthorizationDtos, FaultRuleDto
  * - finsim-registry: Institution, Network, NetworkDirectory
- * - finsim-core: TransferState, PendingAction
+ * - finsim-core: TransferState, PendingAction, AuthorizationState
  * - finsim-sim: FaultType
  */
 
@@ -114,6 +114,48 @@ export interface TransferListOptions {
   simulationRunId?: string;
   limit?: number;
   offset?: number;
+}
+
+export type AuthorizationState =
+  | "AUTHORIZED"
+  | "PARTIALLY_CAPTURED"
+  | "CAPTURED"
+  | "VOIDED"
+  | "EXPIRED";
+
+export interface AuthorizeRequest {
+  networkId: string;
+  from: AccountRefDto;
+  to: AccountRefDto;
+  money: MoneyDto;
+  /** ISO-8601 duration on the virtual clock. The API also takes `expiresAt` in its place. */
+  ttl?: string;
+}
+
+/** Without an amount, the capture takes all of the remaining hold. */
+export interface CaptureAuthorizationRequest {
+  amount?: string;
+  finalCapture?: boolean;
+}
+
+export interface AuthorizationResponse {
+  authorizationId: string;
+  networkId: string;
+  from: AccountRefDto;
+  to: AccountRefDto;
+  currency: string;
+  state: AuthorizationState;
+  authorizedAmount: string;
+  capturedAmount: string;
+  /** What a final capture, a void or the expiry released. */
+  voidedAmount: string;
+  remainingHold: string;
+  expiresAt: string;
+  captureTransferIds: string[];
+  provenance: string;
+  /** Only in the answer to a capture: the transfer it made, whatever became of it. */
+  captureTransferId?: string;
+  captureTransferState?: "COMPLETED" | "REJECTED" | "UNKNOWN";
 }
 
 export interface TraceEventDto {
