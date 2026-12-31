@@ -66,7 +66,9 @@ Issue list: [milestone-1-issues.md](milestone-1-issues.md) (`0` open `milestone-
 
 The [replacement-host drill](restore-drill.md) verified database contents and journal totals. [#563](https://github.com/mhnuk2007/finsim/issues/563) tracks financial continuity after restore. The [recovery benchmark](https://github.com/mhnuk2007/finsim/issues/506) starts with lost credit requests and lost credit replies. [Posting attribution across replay](known-limitations.md#check-posting-identity-across-replay) is a later check.
 
-Other open work covers [holds racing with debit dispatch](https://github.com/mhnuk2007/finsim/issues/564), [depleted fault rules](https://github.com/mhnuk2007/finsim/issues/566), [security documentation checks](https://github.com/mhnuk2007/finsim/issues/567) and [benchmark cleanup](https://github.com/mhnuk2007/finsim/issues/568).
+[Depleted fault rules](architecture/fault-load.md#used-up-rules-left-out-of-the-query) no longer load for an outbound call ([#566](https://github.com/mhnuk2007/finsim/issues/566)).
+
+Other open work covers [holds racing with debit dispatch](https://github.com/mhnuk2007/finsim/issues/564), [security documentation checks](https://github.com/mhnuk2007/finsim/issues/567) and [benchmark cleanup](https://github.com/mhnuk2007/finsim/issues/568).
 
 ### M3: Disputes, reconciliation, replay
 - **Disputes and chargebacks** as a sibling aggregate that never mutates the original payment. Scheme-specific reason codes, deadlines on the virtual clock, representment, arbitration. Scheme rules are synthetic.
