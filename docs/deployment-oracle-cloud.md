@@ -294,7 +294,37 @@ Verify the deployment from your local machine:
   git pull origin main
   docker compose -f docker-compose.prod.yml up -d --build
   ```
-- **Backing up PostgreSQL data:**
-  ```bash
-  docker compose -f docker-compose.prod.yml exec postgres pg_dump -U finsim finsim > finsim_backup_$(date +%F).sql
-  ```
+
+### Backing up PostgreSQL and restoring on another host
+
+The `pgdata` volume lives on this VM only. A backup counts once it is on another host.
+
+| | Proposed for this deployment |
+|---|---|
+| Owner | Whoever operates the deployment |
+| Frequency | Daily, and before each update |
+| Most data that can be lost | 24 hours |
+| Time to recover on a new host | 1 hour |
+
+1. **Back up**, while the stack runs, into a directory that does not exist yet:
+   ```bash
+   scripts/restore-drill.sh backup ~/finsim-backup-$(date +%F)
+   ```
+   The directory holds the dump, the revision it was made with, checksums, and an inventory: the rows and a content sum of every table, and the journal totals of every run. The dump and the inventory describe the same moment, even while payments go on.
+2. **Copy the directory off the VM**, from the host that keeps it:
+   ```bash
+   scp -r ubuntu@<YOUR_PUBLIC_IP>:finsim-backup-<DATE> .
+   ```
+   Keep the values of `.env` elsewhere too: the backup does not contain them.
+3. **Restore on a clean host.** Follow sections 2 to 5 and steps 1 to 3 of section 6, with a new `POSTGRES_PASSWORD` if you like. Check out the revision in `revision.txt`, then run this in place of step 4:
+   ```bash
+   scripts/restore-drill.sh restore ~/finsim-backup-<DATE>
+   ```
+   It refuses a damaged backup and a database that has tables already. It restores the dump, compares the database with the inventory, checks that every journal entry balances, starts the stack, and prints how long that took and how old the backup was. Point the domain at the new host only after this.
+4. **Keep the old host stopped.** Two deployments must not go on from one database.
+
+A restored deployment begins a new run, as after any restart of the API. What that means for the state you had:
+
+@@STATE@@
+
+[Restore drill](restore-drill.md) records the last time these steps were tried, and how to repeat it.
