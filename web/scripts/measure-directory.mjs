@@ -8,7 +8,7 @@
  * that Playwright did not install.
  */
 import { parseArgs } from "node:util";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
 
 const { values: options } = parseArgs({
@@ -62,9 +62,13 @@ async function answerApi(page, banks) {
   await page.route(/\/(api|actuator)\//, (route) => {
     const { pathname } = new URL(route.request().url());
     if (route.request().method() === "POST" && pathname === "/api/v1/faults") {
-      const rule = { ...route.request().postDataJSON(), faultId: `fault-${faults.length}` };
+      const rule = { ...route.request().postDataJSON(), faultId: crypto.randomUUID() };
       faults = [...faults, rule];
       return route.fulfill({ status: 201, json: rule });
+    }
+    if (route.request().method() === "DELETE") {
+      faults = faults.filter(({ faultId }) => !pathname.endsWith(`/${faultId}`));
+      return route.fulfill({ status: 204 });
     }
     const answer = answers[pathname];
     return answer ? route.fulfill({ json: answer() }) : route.fulfill({ status: 503, json: {} });
@@ -182,13 +186,16 @@ async function measureOnce(browser, origin, count) {
   };
   results.heapMiB = await heap();
   for (let round = 0; round < 10; round += 1) {
+    const { id } = banks[round % count];
     await page.locator("#tx-reference").fill(`round-${round}`);
     if (await search.count()) {
-      await search.fill(banks[round].id);
+      await search.fill(id);
       await search.press("Enter");
     }
-    await page.getByLabel(`+ Inject TIMEOUT for ${banks[round % (count - 1)].id}`).dispatchEvent("click");
-    await page.waitForTimeout(50);
+    const quickFault = page.getByLabel(new RegExp(`TIMEOUT for ${id}$`));
+    const label = await quickFault.getAttribute("aria-label");
+    await quickFault.dispatchEvent("click");
+    await expect(quickFault).not.toHaveAttribute("aria-label", label);
   }
   results.heapAfterMiB = await heap();
   results.elements = await page.locator("*").count();
