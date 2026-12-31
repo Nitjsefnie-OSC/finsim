@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
+  CreditCard,
   GitFork,
   Menu,
   Moon,
@@ -34,6 +35,8 @@ import { VirtualClockWidget } from "@/components/clock/VirtualClockWidget";
 import { LiveApiControl } from "@/components/live/LiveApiControl";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { ToastProvider, useToast } from "@/components/shared/Toast";
+import { type CardSession, NO_CARDS } from "@/features/cards/cardSession";
+import { CardsView } from "@/features/cards/CardsView";
 import { FaultsView } from "@/features/faults/FaultsView";
 import { NetworkView } from "@/features/network/NetworkView";
 import { TracesView } from "@/features/traces/TracesView";
@@ -54,6 +57,7 @@ type TabId = CockpitTabId;
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "workbench", label: "Workbench", icon: Workflow },
+  { id: "cards", label: "Cards", icon: CreditCard },
   { id: "traces", label: "Traces", icon: Activity },
   { id: "faults", label: "Fault Rules", icon: ShieldAlert },
   { id: "network", label: "Network", icon: NetworkIcon },
@@ -248,6 +252,16 @@ function AppShell({
     scopeKeyRef.current = scopeKey;
   }, [scopeKey]);
   const isCurrentScope = () => scopeKeyRef.current === scopeKey;
+  // The holds of the Cards view stay here while another view is open, and end with their scope.
+  const [cards, setCards] = useState({ scope: scopeKey, session: NO_CARDS });
+  const sessionOf = (held: typeof cards) => (held.scope === scopeKey ? held.session : NO_CARDS);
+  const changeCards = (change: (session: CardSession) => CardSession) => {
+    if (!isCurrentScope()) return;
+    setCards((held) => {
+      const session = change(sessionOf(held));
+      return session === held.session ? held : { scope: scopeKey, session };
+    });
+  };
   const bumpScope = () => setScopeEpoch((n) => n + 1);
   const upsertTransferInScope = (tx: TransferResponse) => {
     if (!isCurrentScope()) {
@@ -268,6 +282,7 @@ function AppShell({
     if (!isCurrentScope() || activeTransferIdRef.current !== tx.transactionId) return;
     upsertTransfer(tx);
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
+    queryClient.invalidateQueries({ queryKey: ["card"] });
     showToast(...resolveOutcome(tx));
   };
   const failLeftResolve = (transactionId: string, error: unknown) => {
@@ -323,7 +338,7 @@ function AppShell({
     if (
       hasDemoChanges() &&
       !window.confirm(
-        "Reset Demo? This removes its payments, fault rules and added institutions and networks, and restores the starting banks, balances and virtual clock.",
+        "Reset Demo? This removes its payments, fault rules, card holds and added institutions and networks, and restores the starting banks, balances and virtual clock.",
       )
     ) {
       return;
@@ -687,6 +702,22 @@ function AppShell({
               lesson={lesson && mode === "demo"}
               onCloseLesson={() => setLesson(false)}
               onRestartDemo={handleResetDemo}
+            />
+          )}
+          {tab === "cards" && (
+            <CardsView
+              key={scopeKey}
+              mode={mode}
+              networkId={networkId}
+              session={sessionOf(cards)}
+              onSessionChange={changeCards}
+              isCurrentScope={isCurrentScope}
+              onOpenTransfer={(tx) => {
+                if (!isCurrentScope()) return;
+                openTransfer(tx);
+                setTab("traces");
+              }}
+              onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
           {tab === "traces" && (

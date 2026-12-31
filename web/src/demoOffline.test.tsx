@@ -2,7 +2,7 @@
 import { onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { demoEngine, getDemoAccounts, listDemoTransfers, resetDemoEngine } from "@/mocks/demoEngine";
+import { demoEngine, getDemoAccounts, getDemoLedger, listDemoTransfers, resetDemoEngine } from "@/mocks/demoEngine";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { App } from "./App";
 
@@ -27,6 +27,7 @@ const demoState = () =>
     institutions: demoEngine.listInstitutions(),
     networks: demoEngine.listNetworks(),
     clock: demoEngine.getClock(),
+    ledger: getDemoLedger("bank-a", "ACC-1"),
   });
 
 async function open(tab: string, mode = "demo") {
@@ -44,6 +45,11 @@ const addBankC = () =>
     baseUrl: "http://localhost:9003",
     capabilities: ["ACCOUNT_DEBIT"],
   });
+
+async function openWithHold() {
+  await open("cards");
+  await click("Authorize");
+}
 
 /** One row for each mutation of the Cockpit: how to get there online, and the click that starts it. */
 const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
@@ -69,6 +75,10 @@ const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
     },
     "Resolve Transfer",
   ],
+  ["a card hold", () => open("cards"), "Authorize"],
+  ["a capture", openWithHold, "Capture part"],
+  ["a void", openWithHold, "Void"],
+  ["a hold that expires", openWithHold, "Advance clock to expiry"],
   ["a new fault rule", () => open("faults"), "Inject Fault Rule"],
   [
     "a removed fault rule",

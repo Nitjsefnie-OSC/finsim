@@ -1,4 +1,5 @@
 import type {
+  AuthorizationState,
   FaultBehavior,
   FaultStage,
   FaultType,
@@ -47,6 +48,27 @@ export function StateBadge({
           state === "CREATED" && "bg-slate-400",
         )}
       />
+      {state}
+    </span>
+  );
+}
+
+const AUTHORIZATION_STYLES: Record<AuthorizationState, string> = {
+  AUTHORIZED: STATE_STYLES.ACCEPTED,
+  PARTIALLY_CAPTURED: STATE_STYLES.IN_PROGRESS,
+  CAPTURED: STATE_STYLES.COMPLETED,
+  VOIDED: STATE_STYLES.CREATED,
+  EXPIRED: STATE_STYLES.CREATED,
+};
+
+export function AuthorizationBadge({ state }: { state: AuthorizationState }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold tracking-wide",
+        AUTHORIZATION_STYLES[state],
+      )}
+    >
       {state}
     </span>
   );
