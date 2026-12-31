@@ -13,6 +13,7 @@ import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.faults.FaultService.TrackedUses;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
 import io.github.mhnuk2007.finsim.ledger.LedgerExceptions.InsufficientAvailableBalanceException;
@@ -132,6 +133,13 @@ public class AtmWithdrawalOrchestrator {
   }
 
   public Transfer orchestrate(
+      String transactionId, String networkId, String idempotencyKey, AtmWithdrawalRequest request) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return orchestrateTracked(transactionId, networkId, idempotencyKey, request);
+    }
+  }
+
+  private Transfer orchestrateTracked(
       String transactionId, String networkId, String idempotencyKey, AtmWithdrawalRequest request) {
     AccountRef from =
         new AccountRef(request.from().institutionId(), request.from().accountReference());
@@ -360,6 +368,12 @@ public class AtmWithdrawalOrchestrator {
   }
 
   public Transfer resolve(Transfer transfer, AtmWithdrawalEntity withdrawal) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return resolveTracked(transfer, withdrawal);
+    }
+  }
+
+  private Transfer resolveTracked(Transfer transfer, AtmWithdrawalEntity withdrawal) {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return transfer;
     }
@@ -574,6 +588,13 @@ public class AtmWithdrawalOrchestrator {
    * reject with {@code ATM_CONFLICTING_OUTCOME} without triggering duplicate compensation.
    */
   public AtmWithdrawalEntity confirmDispense(
+      Transfer transfer, AtmWithdrawalEntity withdrawal, AtmDispenseResponsePayload notice) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return confirmDispenseTracked(transfer, withdrawal, notice);
+    }
+  }
+
+  private AtmWithdrawalEntity confirmDispenseTracked(
       Transfer transfer, AtmWithdrawalEntity withdrawal, AtmDispenseResponsePayload notice) {
     if (notice == null || notice.status() == null || notice.status().isBlank()) {
       throw new InvalidTransferRequestException("Dispense confirmation status is required.");
@@ -1349,6 +1370,13 @@ public class AtmWithdrawalOrchestrator {
 
   private void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+    if (faultService != null) {
+      faultService.confirmUses();
+    }
+  }
+
+  private TrackedUses trackFaultUses() {
+    return faultService != null ? faultService.trackUses() : null;
   }
 
   private void recordAtmLedgerLeg(

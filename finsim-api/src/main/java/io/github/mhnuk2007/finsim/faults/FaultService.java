@@ -18,6 +18,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -30,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class FaultService {
 
+  private static final Logger log = LoggerFactory.getLogger(FaultService.class);
   private static final int MAX_EVALUATION_ATTEMPTS = 16;
   private static final Comparator<FaultRuleEntity> PRECEDENCE =
       Comparator.comparingLong(FaultRuleEntity::getRegistrationOrder)
@@ -40,6 +43,9 @@ public class FaultService {
   private final Clock clock;
   private final TransactionOperations transactionOperations;
   private final ObjectProvider<SimulationCoordinator> coordinatorProvider;
+
+  /** The counts that the tracked operation of this thread used since its last save. */
+  private final ThreadLocal<List<CountUse>> unsavedUses = new ThreadLocal<>();
 
   @Autowired
   public FaultService(
@@ -240,10 +246,11 @@ public class FaultService {
 
     for (int attempt = 0; attempt < MAX_EVALUATION_ATTEMPTS; attempt++) {
       try {
-        Optional<FaultDecision> outcome =
+        Optional<Evaluation> outcome =
             transactionOperations.execute(status -> evaluateOnce(normalizedTarget, stage));
         if (outcome != null && outcome.isPresent()) {
-          return outcome.get();
+          noteUse(outcome.get().use());
+          return outcome.get().decision();
         }
       } catch (OptimisticLockingFailureException ignored) {
         // Concurrent fault evaluation consumed the rule or updated version; retry with fresh state.
@@ -253,18 +260,80 @@ public class FaultService {
     return FaultDecision.none();
   }
 
+  /** One count taken from a rule. A restored rule keeps its ID but not its creation time. */
+  private record CountUse(String faultId, Instant ruleCreatedAt) {}
+
+  private record Evaluation(FaultDecision decision, CountUse use) {}
+
+  /** The span of one operation, whose unsaved fault counts are given back when it closes. */
+  public interface TrackedUses extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  /**
+   * Ties the fault counts used on this thread to the state the operation saves. A count stays used
+   * once {@link #confirmUses()} follows it. Closing gives the others back, so that a fault whose
+   * effect was never saved can trigger again. PRNG draws are not taken back.
+   */
+  public TrackedUses trackUses() {
+    List<CountUse> uses = new ArrayList<>();
+    unsavedUses.set(uses);
+    return () -> {
+      unsavedUses.remove();
+      uses.forEach(this::giveBack);
+      uses.clear();
+    };
+  }
+
+  /**
+   * Keeps the counts of this operation used. Call it after the save of the state they led to has
+   * committed, or inside the transaction that both the counts and the save belong to.
+   */
+  public void confirmUses() {
+    List<CountUse> uses = unsavedUses.get();
+    if (uses != null) {
+      uses.clear();
+    }
+  }
+
+  private void noteUse(CountUse use) {
+    List<CountUse> uses = unsavedUses.get();
+    if (uses != null && use != null) {
+      uses.add(use);
+    }
+  }
+
+  // Joins the caller's transaction, if any, as the decrement did. One that rolls back takes the
+  // decrement back by itself.
+  private void giveBack(CountUse use) {
+    try {
+      transactionOperations.executeWithoutResult(
+          status -> {
+            if (!status.isRollbackOnly()) {
+              repository.incrementRemainingCount(
+                  use.faultId(), use.ruleCreatedAt(), Instant.now(clock));
+            }
+          });
+    } catch (RuntimeException ex) {
+      // The operation is failing already, and its own exception is the one to report.
+      log.warn("Could not give back the unsaved use of fault rule {}", use.faultId(), ex);
+    }
+  }
+
   private static Stream<FaultRuleEntity> orderedActive(List<FaultRuleEntity> rules) {
     return rules.stream().filter(FaultRuleEntity::isActive).sorted(PRECEDENCE);
   }
 
-  private Optional<FaultDecision> evaluateOnce(String target, String stage) {
+  private Optional<Evaluation> evaluateOnce(String target, String stage) {
     List<FaultRuleEntity> entities = repository.findByTargetInstitutionIgnoreCase(target);
     List<FaultRule> activeRules = orderedActive(entities).map(FaultRuleEntity::toDomain).toList();
 
     if (activeRules.isEmpty()) {
-      return Optional.of(FaultDecision.none());
+      return Optional.of(new Evaluation(FaultDecision.none(), null));
     }
 
+    CountUse use = null;
     FaultEvaluator.EvaluationResult result = evaluator.evaluate(activeRules, target, stage);
     if (result.decision().triggered() && result.updatedRule().isPresent()) {
       FaultRule updated = result.updatedRule().get();
@@ -274,10 +343,16 @@ public class FaultService {
         if (updatedRows == 0) {
           return Optional.empty();
         }
+        use =
+            entities.stream()
+                .filter(rule -> rule.getId().equals(updated.faultId()))
+                .findFirst()
+                .map(rule -> new CountUse(rule.getId(), rule.getCreatedAt()))
+                .orElseThrow();
       }
     }
 
-    return Optional.of(result.decision());
+    return Optional.of(new Evaluation(result.decision(), use));
   }
 
   private void validate(FaultRuleDto dto) {

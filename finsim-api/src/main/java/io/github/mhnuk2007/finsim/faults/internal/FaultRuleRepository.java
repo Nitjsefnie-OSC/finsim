@@ -28,4 +28,12 @@ public interface FaultRuleRepository extends JpaRepository<FaultRuleEntity, Stri
           + "SET f.remainingCount = f.remainingCount - 1, f.version = f.version + 1, f.updatedAt = :now "
           + "WHERE f.id = :id AND f.remainingCount IS NOT NULL AND f.remainingCount > 0")
   int decrementRemainingCountIfPositive(@Param("id") String id, @Param("now") Instant now);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      "UPDATE FaultRuleEntity f "
+          + "SET f.remainingCount = f.remainingCount + 1, f.version = f.version + 1, f.updatedAt = :now "
+          + "WHERE f.id = :id AND f.createdAt = :createdAt AND f.remainingCount IS NOT NULL")
+  int incrementRemainingCount(
+      @Param("id") String id, @Param("createdAt") Instant createdAt, @Param("now") Instant now);
 }
