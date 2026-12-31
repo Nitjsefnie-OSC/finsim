@@ -15,6 +15,8 @@ interface PresetPreviewProps {
   preset: WorkbenchPreset;
   faults: FaultRuleDto[];
   busy: boolean;
+  /** Said above what the preset does. */
+  intro?: string;
   onRun: () => void;
   onCancel: () => void;
 }
@@ -22,7 +24,7 @@ interface PresetPreviewProps {
 const account = (at: typeof PRESET_FROM) => `${at.institutionId}:${at.accountReference}`;
 
 /** What a preset is about to change, before it changes it. */
-export function PresetPreview({ id, preset, faults, busy, onRun, onCancel }: PresetPreviewProps) {
+export function PresetPreview({ id, preset, faults, busy, intro, onRun, onCancel }: PresetPreviewProps) {
   const { rule } = preset;
   const inTheWay = rulesInTheWay(faults);
   // The section, not Run Preset: a held Enter key would start the preset at once.
@@ -40,6 +42,7 @@ export function PresetPreview({ id, preset, faults, busy, onRun, onCancel }: Pre
       className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
     >
       <p className="font-semibold text-slate-900 dark:text-slate-100">{preset.label}</p>
+      {intro && <p>{intro}</p>}
       <ol className="list-decimal space-y-1 pl-5">
         {rule && (
           <li>

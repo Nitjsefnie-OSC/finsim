@@ -33,8 +33,11 @@ import {
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { readEvidence } from "@/features/traces/legEvidence";
 import { resolveMutationKey, useResolving } from "@/features/traces/useResolving";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
+import { LostReplyLesson } from "@/features/workbench/LostReplyLesson";
+import { type LessonRun, RECIPIENT, SENDER } from "@/features/workbench/lostReplyLesson";
 import { PresetPreview } from "@/features/workbench/PresetPreview";
 import {
   describeRule,
@@ -100,6 +103,9 @@ const PRESET_BUTTONS = [
 
 const NO_FAULTS: FaultRuleDto[] = [];
 
+const LESSON_INTRO =
+  "Lesson: the recipient's bank applies a credit, and its reply gets lost on the way back. Nothing is sent before you choose Run Preset.";
+
 interface WorkbenchViewProps {
   mode: ConnectionMode;
   networkId: string;
@@ -111,6 +117,10 @@ interface WorkbenchViewProps {
   onLeftResolveError?: (transactionId: string, error: unknown) => void;
   onOpenLiveAuth?: () => void;
   scopeEpoch?: number;
+  /** Whether the lesson about a lost reply is open. Demo Mode only. */
+  lesson?: boolean;
+  onCloseLesson?: () => void;
+  onRestartDemo?: () => void;
 }
 
 export function WorkbenchView({
@@ -122,6 +132,9 @@ export function WorkbenchView({
   onLeftResolveError,
   onOpenLiveAuth,
   scopeEpoch = 0,
+  lesson = false,
+  onCloseLesson,
+  onRestartDemo,
 }: WorkbenchViewProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
@@ -152,7 +165,11 @@ export function WorkbenchView({
   const [showGuide, setShowGuide] = useState(false);
   const [previewed, setPreviewed] = useState<WorkbenchPreset | null>(null);
   const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const lostAckButtonRef = useRef<HTMLButtonElement | null>(null);
   const [presetRunning, setPresetRunning] = useState(false);
+  const [lessonRun, setLessonRun] = useState<LessonRun | null>(null);
+  const [lessonReplayed, setLessonReplayed] = useState(false);
+  const shownPreset = previewed ?? (lesson && !lessonRun && !presetRunning ? LOST_ACK : null);
 
   // Monotonic scope version incremented on any mode, origin, network, or parent scopeEpoch change.
   // Captured at mutation/preset initiation so late callbacks cannot leak across scopes even when
@@ -184,6 +201,7 @@ export function WorkbenchView({
     setHasUnresolvedSubmission(false);
     setErrorState(null);
     setPreviewed(null);
+    setLessonRun(null);
   }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
   useEffect(() => {
@@ -556,6 +574,10 @@ export function WorkbenchView({
   });
 
   const quickToggleTimeout = async (institutionId: string) => {
+    if (presetRunning) {
+      showToast("A preset is running. Change fault rules when it has finished.", "info");
+      return;
+    }
     const isSameScope = captureScope();
     const faultsQueryKey = ["faults", mode, apiBaseUrl] as const;
     setErrorState(null);
@@ -599,7 +621,14 @@ export function WorkbenchView({
     void faultsQuery.refetch();
   };
 
+  const closeLesson = () => {
+    setLessonRun(null);
+    onCloseLesson?.();
+    lostAckButtonRef.current?.focus();
+  };
+
   const closePreview = () => {
+    if (!previewed) return closeLesson();
     setPreviewed(null);
     previewTriggerRef.current?.focus();
   };
@@ -697,17 +726,34 @@ export function WorkbenchView({
       const freshKey = generateIdempotencyKey(preset.keyPrefix);
       setIdempotencyKey(freshKey);
 
-      const tx = await api.createTransfer(networkId, freshKey, {
+      const body: CreateTransferRequest = {
         from: PRESET_FROM,
         to: PRESET_TO,
         money: { amount, currency: "USD" },
         reference,
-      });
+      };
+      const accounts = mode === "demo" ? getDemoAccounts() : null;
+      const tx = await api.createTransfer(networkId, freshKey, body);
       if (!isSameScope()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
         return;
       }
       markKeySent(freshKey);
+      setLastSubmitted({
+        networkId,
+        mode,
+        apiBaseUrl,
+        idempotencyKey: freshKey,
+        body,
+        transactionId: tx.transactionId,
+      });
+      if (lesson && preset === LOST_ACK && accounts) {
+        setLessonReplayed(false);
+        setLessonRun({
+          before: { [SENDER]: accounts[SENDER].balance, [RECIPIENT]: accounts[RECIPIENT].balance },
+          transfer: tx,
+        });
+      }
       onTransferCreated(tx);
       refreshAll();
       showToast(...preset.outcome(tx));
@@ -779,10 +825,11 @@ export function WorkbenchView({
                       ? undefined
                       : `Requires ${PRESET_FROM.institutionId} (ACCOUNT_DEBIT) and ${PRESET_TO.institutionId} (ACCOUNT_CREDIT) in ${networkId}`
                   }
-                  aria-expanded={previewed === preset}
-                  aria-controls={previewed === preset ? "preset-preview" : undefined}
+                  ref={preset === LOST_ACK ? lostAckButtonRef : undefined}
+                  aria-expanded={shownPreset === preset}
+                  aria-controls={shownPreset === preset ? "preset-preview" : undefined}
                   onClick={(e) =>
-                    previewed === preset ? closePreview() : openPreview(preset, e.currentTarget)
+                    shownPreset === preset ? closePreview() : openPreview(preset, e.currentTarget)
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${className}`}
                 >
@@ -793,15 +840,39 @@ export function WorkbenchView({
             </div>
           </div>
 
-          {previewed && (
+          {shownPreset && (
             <PresetPreview
               id="preset-preview"
-              key={previewed.label}
-              preset={previewed}
+              key={shownPreset.label}
+              preset={shownPreset}
+              intro={lesson && shownPreset === LOST_ACK ? LESSON_INTRO : undefined}
               faults={faults}
               busy={submissionPending || !hasPresetBanks}
-              onRun={() => runPreset(previewed)}
+              onRun={() => runPreset(shownPreset)}
               onCancel={closePreview}
+            />
+          )}
+
+          {lesson && lessonRun && !shownPreset && demoAccounts && (
+            <LostReplyLesson
+              run={lessonRun}
+              shown={activeTransfer}
+              balances={{
+                [SENDER]: demoAccounts[SENDER].balance,
+                [RECIPIENT]: demoAccounts[RECIPIENT].balance,
+              }}
+              evidence={readEvidence(
+                lessonRun.transfer.transactionId,
+                traceQuery.data?.events ?? [],
+              )}
+              replayed={lessonReplayed}
+              busy={submissionPending || resolving}
+              onResolve={() => resolveMutation.mutate({ id: lessonRun.transfer.transactionId })}
+              onReplay={() =>
+                replayMutation.mutate(undefined, { onSuccess: () => setLessonReplayed(true) })
+              }
+              onRestart={() => onRestartDemo?.()}
+              onClose={closeLesson}
             />
           )}
 

@@ -78,6 +78,8 @@ interface AppShellProps {
   pendingTxId: string | null;
   setPendingTxId: React.Dispatch<React.SetStateAction<string | null>>;
   pendingDemoSession: string | null;
+  lesson: boolean;
+  setLesson: React.Dispatch<React.SetStateAction<boolean>>;
   scopeEpoch: number;
   setScopeEpoch: React.Dispatch<React.SetStateAction<number>>;
 }
@@ -98,6 +100,8 @@ function AppShell({
   pendingTxId,
   setPendingTxId,
   pendingDemoSession,
+  lesson,
+  setLesson,
   scopeEpoch,
   setScopeEpoch,
 }: AppShellProps) {
@@ -661,6 +665,15 @@ function AppShell({
               onDismiss={() => setPendingTxId(null)}
             />
           )}
+          {lesson && mode === "live" && (
+            <LessonNeedsDemo
+              onOpenDemo={() => {
+                handleModeChange("demo");
+                setTab("workbench");
+              }}
+              onDismiss={() => setLesson(false)}
+            />
+          )}
           {tab === "workbench" && (
             <WorkbenchView
               mode={mode}
@@ -671,6 +684,9 @@ function AppShell({
               onLeftResolveError={failLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
+              lesson={lesson && mode === "demo"}
+              onCloseLesson={() => setLesson(false)}
+              onRestartDemo={handleResetDemo}
             />
           )}
           {tab === "traces" && (
@@ -746,6 +762,43 @@ function UnavailableDemoPayment({
   );
 }
 
+function LessonNeedsDemo({
+  onOpenDemo,
+  onDismiss,
+}: {
+  onOpenDemo: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label="Lesson not started"
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">The lesson about a lost reply runs in Demo Mode only</p>
+        <p>Nothing was sent to the Live API.</p>
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={onOpenDemo}
+          className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-semibold transition motion-reduce:transition-none hover:bg-amber-500/20"
+        >
+          Open it in Demo Mode
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AppContent() {
   const queryClient = useQueryClient();
   const [initialSearch] = useState(() => window.location.search);
@@ -763,6 +816,7 @@ function AppContent() {
   const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(null);
   const [pendingTxId, setPendingTxId] = useState<string | null>(initialUrlState.txId ?? null);
   const [pendingDemoSession, setPendingDemoSession] = useState(initialUrlState.demoSession);
+  const [lesson, setLesson] = useState(initialUrlState.lesson);
   const [scopeEpoch, setScopeEpoch] = useState(0);
 
   useEffect(() => {
@@ -773,6 +827,7 @@ function AppContent() {
         networkId,
         txId: activeTransfer?.transactionId ?? pendingTxId ?? null,
         demoSession: activeTransfer ? getDemoSession() : pendingDemoSession,
+        lesson,
       },
       window.location.search,
     );
@@ -784,7 +839,7 @@ function AppContent() {
       );
     }
     syncRobotsMeta(evaluateCockpitRobotsContent(initialSearch, nextSearch));
-  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId, pendingDemoSession]);
+  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId, pendingDemoSession, lesson]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -801,6 +856,7 @@ function AppContent() {
       setActiveTransfer(null);
       setPendingTxId(nextState.txId ?? null);
       setPendingDemoSession(nextState.demoSession);
+      setLesson(nextState.lesson);
       setScopeEpoch((n) => n + 1);
     };
     window.addEventListener("popstate", handlePopState);
@@ -825,6 +881,8 @@ function AppContent() {
         pendingTxId={pendingTxId}
         setPendingTxId={setPendingTxId}
         pendingDemoSession={pendingDemoSession}
+        lesson={lesson}
+        setLesson={setLesson}
         scopeEpoch={scopeEpoch}
         setScopeEpoch={setScopeEpoch}
       />

@@ -10,6 +10,7 @@ import {
   COCKPIT_HREF,
   DEMO_HREF,
   IS_EXTERNAL_COCKPIT,
+  LESSON_HREF,
   REPO_BLOB,
   SITE_TAGLINE,
 } from "@/lib/site-config";
@@ -176,6 +177,44 @@ function CockpitCtaButton() {
   );
 }
 
+function HeroActions() {
+  const base =
+    "inline-flex items-center gap-2 px-5 py-2.5 rounded-md text-sm font-semibold transition-colors duration-150 whitespace-nowrap";
+  const primary = `${base} bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]`;
+  const secondary = `${base} border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)]`;
+  return (
+    <div className="mt-6 flex flex-wrap gap-3 min-h-[44px]">
+      {IS_EXTERNAL_COCKPIT && (
+        <a href={LESSON_HREF} target="_blank" rel="noopener noreferrer" className={primary}>
+          Try a lost reply
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </a>
+      )}
+      <Link href="/quickstart/" className={IS_EXTERNAL_COCKPIT ? secondary : primary}>
+        Run locally
+      </Link>
+    </div>
+  );
+}
+
+/** An arrow from one box of the diagram down to the next, with what goes over it. */
+function HeroArrow({ label, color, dashed }: { label: string; color: string; dashed?: boolean }) {
+  return (
+    <div className="flex items-center gap-3 pl-8 py-1" style={{ color }}>
+      <svg width="12" height="36" viewBox="0 0 12 36" aria-hidden="true" className="shrink-0">
+        <path
+          d="M6 0V34M1.5 28L6 34.5L10.5 28"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeDasharray={dashed ? "5 4" : undefined}
+        />
+      </svg>
+      <span className="font-mono text-sm">{label}</span>
+    </div>
+  );
+}
+
 export function HeroFlightDeck() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mode, setMode] = useState<HeroMode>("unknown");
@@ -318,9 +357,9 @@ export function HeroFlightDeck() {
         className="absolute inset-0 w-full h-full pointer-events-none"
       />
 
-      <div className="relative z-10 w-full max-w-[1200px] mx-auto px-6 flex-1 flex flex-col justify-between gap-10">
-        <div className="max-w-[780px] pt-2">
-          <h1 className="text-[clamp(2.75rem,6.2vw,5.25rem)] font-bold leading-[0.96] tracking-[-0.045em] max-w-[15ch]">
+      <div className="relative z-10 w-full max-w-[1200px] mx-auto px-6 flex-1 grid content-center items-center gap-10 lg:grid-cols-[1.05fr_1fr] lg:gap-14">
+        <div className="min-w-0">
+          <h1 className="text-[clamp(2.75rem,5vw,4.25rem)] font-bold leading-[0.98] tracking-[-0.045em] max-w-[15ch]">
             Break payment networks before{" "}
             <span className="text-[var(--accent)]">real money moves.</span>
           </h1>
@@ -331,56 +370,39 @@ export function HeroFlightDeck() {
             and duplicate deliveries, and watch distributed payments reconcile safely.
           </p>
 
-          <div className="mt-6 min-h-[44px]">
-            <CockpitCtaButton />
-          </div>
+          <HeroActions />
+
+          <p className="mt-6 font-mono text-sm text-[var(--muted)]">
+            Apache 2.0 · Pre-alpha · provenance: SYNTHETIC
+          </p>
         </div>
 
-        <div className="border-t border-[var(--border-strong)] pt-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <TabList
-              id="hero-mode"
-              label="Hero simulation mode"
-              tabs={[
-                { key: "happy", label: "Happy path" },
-                { key: "unknown", label: "UNKNOWN" },
-                { key: "resolved", label: "Resolve" },
-              ]}
-              selected={mode}
-              onSelect={setMode}
-              className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
-              tabClassName={pillTabClassName}
-            />
+        <div className="min-w-0 space-y-4">
+          <TabList
+            id="hero-mode"
+            label="Hero simulation mode"
+            tabs={[
+              { key: "happy", label: "Happy path" },
+              { key: "unknown", label: "UNKNOWN" },
+              { key: "resolved", label: "Resolve" },
+            ]}
+            selected={mode}
+            onSelect={setMode}
+            className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
+            tabClassName={pillTabClassName}
+          />
 
-            <span className="font-mono text-sm text-[var(--muted)]">
-              Apache 2.0 · Pre-alpha · provenance: SYNTHETIC
-            </span>
-          </div>
-
-          <div {...tabPanelProps("hero-mode", mode)} className="space-y-5">
-            {/* Rail topology with explicit connector lines and balance transitions */}
-            <div className="grid grid-cols-1 md:grid-cols-[1fr_minmax(110px,0.55fr)_1fr_minmax(110px,0.55fr)_1fr] items-center gap-2 md:gap-0 tabular-nums">
+          <div {...tabPanelProps("hero-mode", mode)} className="space-y-4">
+            <div className="tabular-nums">
               <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
-                <span className="block text-sm font-semibold">bank-a</span>
+                <span className="block text-sm font-semibold">bank-a, the sender</span>
                 <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
                   {current.balA}
                 </span>
               </div>
-
-              <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
-                <span className="font-mono text-sm text-[var(--emerald)] whitespace-nowrap">
-                  {current.legA}
-                </span>
-                <div className="hidden md:flex items-center w-full">
-                  <div className="h-[2px] flex-1 bg-[var(--emerald)]" />
-                  <span className="text-[var(--emerald)] leading-none text-sm" aria-hidden="true">
-                    &gt;
-                  </span>
-                </div>
-              </div>
-
+              <HeroArrow label={current.legA} color="var(--emerald)" />
               <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--accent)]">
-                <span className="block text-sm font-semibold">FinSim Hub</span>
+                <span className="block text-sm font-semibold">FinSim, the switch</span>
                 <span
                   className="block mt-0.5 font-mono text-sm font-semibold"
                   style={{ color: current.stateVar }}
@@ -388,42 +410,20 @@ export function HeroFlightDeck() {
                   {current.state}
                 </span>
               </div>
-
-              <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
-                <span
-                  className="font-mono text-sm whitespace-nowrap"
-                  style={{ color: current.legBColor }}
-                >
-                  {current.legB}
-                </span>
-                <div className="hidden md:flex items-center w-full">
-                  <div
-                    className="flex-1"
-                    style={{
-                      borderTop: current.legBDashed
-                        ? `2px dashed ${current.legBColor}`
-                        : `2px solid ${current.legBColor}`,
-                    }}
-                  />
-                  <span
-                    className="leading-none text-sm"
-                    style={{ color: current.legBColor }}
-                    aria-hidden="true"
-                  >
-                    &gt;
-                  </span>
-                </div>
-              </div>
-
+              <HeroArrow
+                label={current.legB}
+                color={current.legBColor}
+                dashed={current.legBDashed}
+              />
               <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
-                <span className="block text-sm font-semibold">bank-b</span>
+                <span className="block text-sm font-semibold">bank-b, the recipient</span>
                 <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
                   {current.balB}
                 </span>
               </div>
             </div>
 
-            <p className="min-h-[2.75rem] text-sm text-[var(--muted)]">{current.verdict}</p>
+            <p className="min-h-[4rem] text-sm text-[var(--muted)]">{current.verdict}</p>
           </div>
         </div>
       </div>
