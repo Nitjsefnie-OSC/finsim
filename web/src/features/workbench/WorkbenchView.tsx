@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   Terminal,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { getStoredOperatorToken } from "@/api/client";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -20,6 +20,8 @@ import type {
   ConnectionMode,
   CreateTransferRequest,
   FaultRuleDto,
+  Institution,
+  Network,
   NetworkDirectory,
   TransferResponse,
 } from "@/api/types";
@@ -50,8 +52,10 @@ import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresenta
 import {
   canDispatchTransferTargets,
   getAuthoritativeQueryData,
-  getEligiblePaymentParticipants,
+  getPaymentOptions,
+  isActiveParticipant,
   resolveSelectedId,
+  withSuspendedMembers,
 } from "@/lib/directoryTargets";
 import {
   buildTransferCliCommand,
@@ -203,16 +207,35 @@ export function WorkbenchView({
     queryFn: () => api.getNetworkDirectory(networkId),
   });
 
+  const networksQueryKey = ["networks", mode, apiBaseUrl] as const;
+  const networksQuery = useQuery({
+    queryKey: networksQueryKey,
+    queryFn: () => api.listNetworks(),
+  });
+
+  const institutionsQueryKey = ["institutions", mode, apiBaseUrl] as const;
+  const institutionsQuery = useQuery({
+    queryKey: institutionsQueryKey,
+    queryFn: () => api.listInstitutions(),
+  });
+
   const faultsQuery = useQuery({
     queryKey: ["faults", mode, apiBaseUrl],
     queryFn: () => api.listFaults(),
   });
 
   const directoryReady = directoryQuery.isSuccess && !directoryQuery.isError;
-  const participants = directoryReady ? (directoryQuery.data?.participants ?? []) : [];
-  const { debit: debitEligible, credit: creditEligible } = getEligiblePaymentParticipants(
-    directoryReady ? directoryQuery.data : undefined,
+  const directory = directoryReady ? directoryQuery.data : undefined;
+  const participants = useMemo(
+    () =>
+      withSuspendedMembers(
+        directory?.participants ?? [],
+        directory && networksQuery.data?.find((n) => n.id === networkId),
+        institutionsQuery.data,
+      ),
+    [directory, networksQuery.data, institutionsQuery.data, networkId],
   );
+  const { debit: debitEligible, credit: creditEligible } = getPaymentOptions(participants);
   const effectiveFromInst = resolveSelectedId(fromInst, debitEligible);
   const effectiveToInst = resolveSelectedId(toInst, creditEligible, effectiveFromInst);
   const hasValidTargets = Boolean(effectiveFromInst && effectiveToInst);
@@ -223,6 +246,24 @@ export function WorkbenchView({
       PRESET_FROM.institutionId,
       PRESET_TO.institutionId,
     );
+
+  // Read when a request is sent: the lists can have changed since the form was shown.
+  const canSend = (fromInstitutionId: string, toInstitutionId: string) => {
+    const latest = getAuthoritativeQueryData<NetworkDirectory>(queryClient, directoryQueryKey);
+    if (!latest) return false;
+    const { debit, credit } = getPaymentOptions(
+      withSuspendedMembers(
+        latest.participants,
+        getAuthoritativeQueryData<Network[]>(queryClient, networksQueryKey)?.find(
+          (n) => n.id === networkId,
+        ),
+        getAuthoritativeQueryData<Institution[]>(queryClient, institutionsQueryKey),
+      ),
+    );
+    return (
+      debit.some((p) => p.id === fromInstitutionId) && credit.some((p) => p.id === toInstitutionId)
+    );
+  };
 
   const cliCommand = buildTransferCliCommand({
     networkId,
@@ -298,17 +339,7 @@ export function WorkbenchView({
       return { isSameScope: captureScope() };
     },
     mutationFn: (vars: { idempotencyKey: string; body: CreateTransferRequest }) => {
-      const latestDirectory = getAuthoritativeQueryData<NetworkDirectory>(
-        queryClient,
-        directoryQueryKey,
-      );
-      if (
-        !canDispatchTransferTargets(
-          latestDirectory,
-          vars.body.from.institutionId,
-          vars.body.to.institutionId,
-        )
-      ) {
+      if (!canSend(vars.body.from.institutionId, vars.body.to.institutionId)) {
         return Promise.reject(
           new Error(
             "Selected institutions are not currently eligible in the active directory. Refresh and select valid participants.",
@@ -436,11 +467,7 @@ export function WorkbenchView({
       fromInstitutionId: string;
       toInstitutionId: string;
     }) => {
-      const latestDirectory = getAuthoritativeQueryData<NetworkDirectory>(
-        queryClient,
-        directoryQueryKey,
-      );
-      if (!canDispatchTransferTargets(latestDirectory, fromInstitutionId, toInstitutionId)) {
+      if (!canSend(fromInstitutionId, toInstitutionId)) {
         return Promise.reject(
           new Error(
             "Selected institutions are not currently eligible in the active directory. Refresh and select valid participants.",
@@ -833,6 +860,7 @@ export function WorkbenchView({
                     debitEligible.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.id}
+                        {!isActiveParticipant(p) && " (suspended)"}
                       </option>
                     ))
                   )}
@@ -867,6 +895,7 @@ export function WorkbenchView({
                     creditEligible.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.id}
+                        {!isActiveParticipant(p) && " (suspended)"}
                       </option>
                     ))
                   )}

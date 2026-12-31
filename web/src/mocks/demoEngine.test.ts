@@ -661,6 +661,81 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     ).toThrowError(expect.objectContaining({ status: 422, code: "CAPABILITY_NOT_SUPPORTED" }));
   });
 
+  it("creates a network once per definition and refuses another one under its ID", () => {
+    const request = { id: "custom", name: " Custom ", currencies: ["USD", "EUR", "USD"] };
+    const created = demoEngine.createNetwork(request);
+    expect(created).toMatchObject({ name: "Custom", currencies: ["EUR", "USD"], memberIds: [] });
+    demoEngine.addNetworkMember("custom", "bank-a");
+
+    expect(
+      demoEngine.createNetwork({ ...request, currencies: ["EUR", "USD"] }).memberIds,
+    ).toEqual(["bank-a"]);
+    expect(() => demoEngine.createNetwork({ ...request, currencies: ["USD"] })).toThrowError(
+      expect.objectContaining({ status: 409, code: "NETWORK_ALREADY_EXISTS" }),
+    );
+    expect(demoEngine.listNetworks().filter(({ id }) => id === "custom")).toHaveLength(1);
+
+    resetDemoEngine();
+    expect(demoEngine.listNetworks().map(({ id }) => id)).not.toContain("custom");
+  });
+
+  it.each([
+    { id: "Custom" },
+    { name: "  " },
+    { name: "x".repeat(101) },
+    { currencies: [] },
+    { currencies: ["USD", "usd"] },
+  ])("refuses a network with %j", (part) => {
+    expect(() =>
+      demoEngine.createNetwork({ id: "custom", name: "Custom", currencies: ["USD"], ...part }),
+    ).toThrowError(expect.objectContaining({ status: 400 }));
+  });
+
+  const pay = (from: string, to: string, key: string) =>
+    demoEngine.createTransfer("sandbox", key, {
+      from: { institutionId: from, accountReference: from === "bank-a" ? "ACC-1" : "ACC-2" },
+      to: { institutionId: to, accountReference: to === "bank-a" ? "ACC-1" : "ACC-2" },
+      money: { amount: "10.00", currency: "USD" },
+      reference: "MEMBERS",
+    });
+
+  it("refuses the payments of a suspended institution in both directions until it is active again", () => {
+    demoEngine.updateInstitutionStatus("bank-b", "SUSPENDED");
+    const suspended = expect.objectContaining({ status: 422, code: "INSTITUTION_SUSPENDED" });
+    expect(() => pay("bank-a", "bank-b", "key-suspended-to")).toThrowError(suspended);
+    expect(() => pay("bank-b", "bank-a", "key-suspended-from")).toThrowError(suspended);
+    // Still a member, but no longer in the directory, as in the registry.
+    expect(demoEngine.listNetworks()[0].memberIds).toContain("bank-b");
+    expect(demoEngine.getNetworkDirectory("sandbox").participants.map(({ id }) => id)).toEqual(["bank-a"]);
+
+    demoEngine.updateInstitutionStatus("bank-b", "ACTIVE");
+    expect(pay("bank-a", "bank-b", "key-active-again").state).toBe("COMPLETED");
+
+    expect(() => demoEngine.updateInstitutionStatus("bank-x", "ACTIVE")).toThrowError(
+      expect.objectContaining({ status: 404, code: "INSTITUTION_NOT_FOUND" }),
+    );
+  });
+
+  it("removes a member and keeps its institution and payments", () => {
+    const paid = pay("bank-a", "bank-b", "key-before-removal");
+    demoEngine.removeNetworkMember("sandbox", "bank-b");
+
+    expect(() => pay("bank-a", "bank-b", "key-after-removal")).toThrowError(
+      expect.objectContaining({ status: 422, code: "NOT_A_MEMBER" }),
+    );
+    expect(demoEngine.listInstitutions().map(({ id }) => id)).toContain("bank-b");
+    expect(demoEngine.getTransfer(paid.transactionId).state).toBe("COMPLETED");
+    expect(() => demoEngine.removeNetworkMember("sandbox", "bank-b")).toThrowError(
+      expect.objectContaining({ status: 404, code: "MEMBER_NOT_FOUND" }),
+    );
+    expect(() => demoEngine.removeNetworkMember("nowhere", "bank-b")).toThrowError(
+      expect.objectContaining({ status: 404, code: "NETWORK_NOT_FOUND" }),
+    );
+
+    demoEngine.addNetworkMember("sandbox", "bank-b");
+    expect(pay("bank-a", "bank-b", "key-joined-again").state).toBe("COMPLETED");
+  });
+
   it("evaluates probabilistic faults deterministically when rule.seed is specified and cleans PRNG state on delete/clear/reset", () => {
     const runSeededSequence = (seed: number): string[] => {
       resetDemoEngine();

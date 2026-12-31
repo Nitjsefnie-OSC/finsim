@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Capability, Institution, NetworkDirectory } from "@/api/types";
+import type { Capability, Institution, Network, NetworkDirectory } from "@/api/types";
 
 /**
  * Returns cached query data only when the query's current state is `success`.
@@ -46,6 +46,45 @@ export function getEligiblePaymentParticipants(
     active,
     debit: active.filter((p) => hasCapability(p, "ACCOUNT_DEBIT")),
     credit: active.filter((p) => hasCapability(p, "ACCOUNT_CREDIT")),
+  };
+}
+
+/** The participants of a directory with those members of its network that it lacks and `isWanted` takes. */
+export function withAbsentMembers(
+  participants: Institution[],
+  network: Pick<Network, "memberIds"> | undefined,
+  institutions: Institution[] | undefined,
+  isWanted: (member: Institution) => boolean = () => true,
+): Institution[] {
+  if (!network || !institutions) return participants;
+  const memberIds = new Set(network.memberIds);
+  for (const { id } of participants) memberIds.delete(id);
+  const absent = institutions.filter((i) => memberIds.has(i.id) && isWanted(i));
+  if (absent.length === 0) return participants;
+  // In the order of the institutions, so that no bank changes its place when one is suspended.
+  const place = new Map(institutions.map(({ id }, index) => [id, index]));
+  const placeOf = ({ id }: Institution) => place.get(id) ?? institutions.length;
+  return [...participants, ...absent].sort((a, b) => placeOf(a) - placeOf(b));
+}
+
+/** The participants of a directory with the suspended members of its network, which it leaves out. */
+export const withSuspendedMembers = (
+  participants: Institution[],
+  network: Pick<Network, "memberIds"> | undefined,
+  institutions: Institution[] | undefined,
+) => withAbsentMembers(participants, network, institutions, (member) => !isActiveParticipant(member));
+
+/** What a payment form offers: active members first, then suspended ones, whose payments FinSim refuses. */
+export function getPaymentOptions(
+  members: Institution[],
+): Pick<EligiblePaymentParticipants, "debit" | "credit"> {
+  const ordered = [
+    ...members.filter(isActiveParticipant),
+    ...members.filter((member) => !isActiveParticipant(member)),
+  ];
+  return {
+    debit: ordered.filter((p) => hasCapability(p, "ACCOUNT_DEBIT")),
+    credit: ordered.filter((p) => hasCapability(p, "ACCOUNT_CREDIT")),
   };
 }
 

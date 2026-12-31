@@ -2,11 +2,13 @@ import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
   Capability,
+  CreateNetworkRequest,
   CreateTransferRequest,
   FaultBehavior,
   FaultRuleDto,
   FaultStage,
   Institution,
+  InstitutionStatus,
   InstitutionType,
   Network,
   NetworkDirectory,
@@ -1386,6 +1388,75 @@ export const demoEngine = {
     return created;
   },
 
+  updateInstitutionStatus(id: string, status: InstitutionStatus): Institution {
+    if (status !== "ACTIVE" && status !== "SUSPENDED") {
+      throw new DemoApiError(400, "INVALID_INSTITUTION", "status must be ACTIVE or SUSPENDED.");
+    }
+    const existing = state.institutions.find((i) => i.id === id);
+    if (!existing) {
+      throw new DemoApiError(404, "INSTITUTION_NOT_FOUND", `No institution with id '${id}'.`);
+    }
+    // A new object: readers of the old one compare by reference.
+    const updated = { ...existing, status };
+    state.institutions = state.institutions.map((i) => (i.id === id ? updated : i));
+    return updated;
+  },
+
+  /** Idempotent by ID, as in the registry: the same definition again returns the network. */
+  createNetwork(req: CreateNetworkRequest): Network {
+    if (typeof req?.id !== "string" || !SLUG_PATTERN.test(req.id)) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "Network id must be lowercase letters, digits, and hyphens.",
+      );
+    }
+    if (!Array.isArray(req.currencies) || req.currencies.length === 0) {
+      throw new DemoApiError(400, "INVALID_INSTITUTION", "A network needs at least one currency.");
+    }
+    const unknown = req.currencies.find((currency) => !CURRENCY_PATTERN.test(currency));
+    if (unknown !== undefined) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        `Currency must be three uppercase letters: ${unknown}`,
+      );
+    }
+    if (typeof req.name !== "string" || !req.name.trim() || req.name.length > 100) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "name is required (up to 100 characters).",
+      );
+    }
+    const name = req.name.trim();
+    const currencies = [...new Set(req.currencies)].sort();
+    const existing = state.networks.find((n) => n.id === req.id);
+    if (existing) {
+      if (
+        existing.name === name &&
+        [...existing.currencies].sort().join() === currencies.join()
+      ) {
+        return { ...existing };
+      }
+      throw new DemoApiError(
+        409,
+        "NETWORK_ALREADY_EXISTS",
+        `A network with id '${req.id}' already exists with a different definition.`,
+      );
+    }
+    const created: Network = {
+      id: req.id,
+      name,
+      currencies,
+      memberIds: [],
+      scheme: { id: "sandbox-v1", workflow: "wf.transfer.v1" },
+      provenance: "SYNTHETIC",
+    };
+    state.networks.push(created);
+    return { ...created };
+  },
+
   listNetworks(): Network[] {
     return [...state.networks];
   },
@@ -1427,6 +1498,21 @@ export const demoEngine = {
       net.memberIds = [...net.memberIds, trimmedInstId];
     }
     return { ...net };
+  },
+
+  removeNetworkMember(networkId: string, institutionId: string): void {
+    const net = state.networks.find((n) => n.id === networkId);
+    if (!net) {
+      throw new DemoApiError(404, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
+    }
+    if (!net.memberIds.includes(institutionId)) {
+      throw new DemoApiError(
+        404,
+        "MEMBER_NOT_FOUND",
+        `Institution '${institutionId}' is not a member of network '${networkId}'.`,
+      );
+    }
+    net.memberIds = net.memberIds.filter((id) => id !== institutionId);
   },
 
   listFaults(): FaultRuleDto[] {

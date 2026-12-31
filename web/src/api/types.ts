@@ -173,6 +173,12 @@ export interface RegisterInstitutionRequest {
   capabilities: Capability[];
 }
 
+export interface CreateNetworkRequest {
+  id: string;
+  name: string;
+  currencies: string[];
+}
+
 export interface Scheme {
   id: string;
   workflow: string;

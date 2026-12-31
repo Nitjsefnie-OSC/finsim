@@ -182,7 +182,9 @@ export function describeTopology(
       ? `The FinSim Switch connects ${ids.join(", ")}.`
       : "No institutions are connected to the FinSim Switch.",
   ];
-  if (!transfer) return `${sentences[0]} No transfer is shown.`;
+  const suspended = participants.filter((p) => p.status === "SUSPENDED").map((p) => p.id);
+  if (suspended.length > 0) sentences.push(`Suspended: ${suspended.join(", ")}.`);
+  if (!transfer) return `${sentences.join(" ")} No transfer is shown.`;
 
   const { from, to, money, transactionId, state } = transfer;
   sentences.push(

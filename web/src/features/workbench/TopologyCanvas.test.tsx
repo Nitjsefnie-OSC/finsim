@@ -169,6 +169,23 @@ describe("TopologyCanvas", () => {
     expect(onQuickToggleTimeout.mock.calls).toEqual([["bank-a"], ["bank-b"]]);
   });
 
+  it("marks a suspended institution, and no other", () => {
+    renderWithProviders(
+      <TopologyCanvas
+        participants={[participants[0], { ...participants[1], status: "SUSPENDED" }]}
+        faults={[]}
+        activeTransfer={null}
+        onQuickToggleTimeout={vi.fn()}
+      />,
+    );
+
+    const marked = screen
+      .getAllByTestId("node")
+      .filter((node) => node.textContent?.includes("SUSPENDED"))
+      .map((node) => node.dataset.id);
+    expect(marked).toEqual(["bank:bank-b"]);
+  });
+
   it("keeps an institution named like the hub apart from it", async () => {
     const user = userEvent.setup();
     const onQuickToggleTimeout = vi.fn();

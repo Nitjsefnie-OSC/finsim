@@ -18,10 +18,12 @@ import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
   ConnectionMode,
+  CreateNetworkRequest,
   CreateTransferRequest,
   ErrorResponse,
   FaultRuleDto,
   Institution,
+  InstitutionStatus,
   Network,
   NetworkDirectory,
   RegisterInstitutionRequest,
@@ -332,6 +334,28 @@ export function createFinSimApi(
           });
     },
 
+    updateInstitutionStatus(id: string, status: InstitutionStatus): Promise<Institution> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.updateInstitutionStatus(id, status))
+        : requestJson<Institution>(
+            `/api/v1/institutions/${encodeURIComponent(id)}`,
+            institutionShape,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ status }),
+            },
+          );
+    },
+
+    createNetwork(req: CreateNetworkRequest): Promise<Network> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.createNetwork(req))
+        : requestJson<Network>("/api/v1/networks", networkShape, {
+            method: "POST",
+            body: JSON.stringify(req),
+          });
+    },
+
     listNetworks(): Promise<Network[]> {
       return isDemo
         ? wrapDemo(() => demoEngine.listNetworks())
@@ -357,6 +381,16 @@ export function createFinSimApi(
               method: "POST",
               body: JSON.stringify({ institutionId }),
             },
+          );
+    },
+
+    removeNetworkMember(networkId: string, institutionId: string): Promise<void> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.removeNetworkMember(networkId, institutionId))
+        : requestJson<void>(
+            `/api/v1/networks/${encodeURIComponent(networkId)}/members/${encodeURIComponent(institutionId)}`,
+            null,
+            { method: "DELETE" },
           );
     },
 
