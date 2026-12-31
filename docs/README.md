@@ -21,6 +21,7 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [academic-lab-guide.md](academic-lab-guide.md) | Educators, students | Course labs covering `UNKNOWN` reconciliation, idempotency, faults, and conformance |
 | [roadmap.md](roadmap.md) | All contributors | Current committed milestones (M1–M3), fidelity tags, and Horizon items |
 | [deployment-oracle-cloud.md](deployment-oracle-cloud.md) | Operators | Deploying FinSim to Oracle Cloud Infrastructure (Always Free Tier) |
+| [restore-drill.md](restore-drill.md) | Operators | Dated record of a backup restored on another host, and how to repeat it |
 
 ## 2. Contracts, APIs & Schema (Implemented)
 

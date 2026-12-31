@@ -93,4 +93,4 @@ Five published local measurement studies are available:
 - [Fault-rule contention profile](architecture/fault-load.md) ([#327](https://github.com/mhnuk2007/finsim/issues/327) / [#505](https://github.com/mhnuk2007/finsim/pull/505)) — active-rule queries, monitor contention and per-attempt retry cursor checks.
 - [Large directories in the Cockpit](architecture/large-directories.md) ([#371](https://github.com/mhnuk2007/finsim/issues/371)) — the Workbench in a browser with 2 to 250 banks.
 
-Trace transaction costs still need separate measurements ([#326](https://github.com/mhnuk2007/finsim/issues/326)). Use a private stack for load tests. Review [deployment controls](../SECURITY.md) before enabling shared writes. Hosted rate limits and cleanup are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
+Use a private stack for load tests. Review [deployment controls](../SECURITY.md) before enabling shared writes. Hosted rate limits and cleanup are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
