@@ -98,6 +98,25 @@ describe("links to Demo payments (#317)", () => {
     expect(screen.queryByText(EXPIRED)).not.toBeInTheDocument();
   });
 
+  it("keeps the payment and its session while the user moves within one session", async () => {
+    await send("50.00", "old-payment");
+    const opened = await openFromTraces("tx-00001");
+    const session = new URLSearchParams(opened).get("demoSession");
+    expect(session).toBeTruthy();
+
+    for (const view of ["Network", "Fault Rules", "Workbench", "Traces"]) {
+      fireEvent.click(screen.getAllByRole("button", { name: view })[0]);
+      await wait(1_000);
+      const now = new URLSearchParams(link());
+      expect([now.get("tx"), now.get("demoSession")]).toEqual(["tx-00001", session]);
+    }
+    expect(screen.getByText("ref: old-payment")).toBeInTheDocument();
+
+    await goTo(opened.replace("tab=traces", "tab=workbench"));
+    expect(screen.getByText("ref: old-payment")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Payment not available" })).not.toBeInTheDocument();
+  });
+
   it("does not fall back to the ID when a link names no session", async () => {
     await send("50.00", "old-payment");
     await goTo("?tab=traces&mode=demo&network=sandbox&tx=tx-00001");

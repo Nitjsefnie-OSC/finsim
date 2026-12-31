@@ -196,6 +196,13 @@ test("a Demo link never opens the payment of a later session with the same ID", 
   await expect(page.getByText("ref: new-payment")).toBeVisible();
   await expect(note).toHaveCount(0);
 
+  const link = page.url();
+  const tab = await page.context().newPage();
+  await tab.goto(link);
+  await expect(tab.getByRole("status", { name: "Payment not available" })).toContainText("runs in another tab");
+  await expect(tab.getByText(/^ref: /)).toHaveCount(0);
+  await tab.close();
+
   await page.reload();
   await expect(note).toContainText("Demo session that has ended");
   await expect(page.getByText(/^ref: /)).toHaveCount(0);
