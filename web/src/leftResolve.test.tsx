@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "@/App";
-import { demoEngine, resetDemoEngine } from "@/mocks/demoEngine";
+import { demoEngine, getDemoSession, resetDemoEngine } from "@/mocks/demoEngine";
 import { renderWithProviders } from "@/test/renderWithProviders";
 
 vi.mock("@xyflow/react", async (importOriginal) => ({
@@ -28,7 +28,9 @@ async function leaveDuringResolve(from: string, to: string): Promise<string> {
     money: { amount: "100.00", currency: "USD" },
     reference: "LEFT",
   });
-  window.history.replaceState({}, "", `/?tab=${from}&mode=demo&network=sandbox&tx=${transactionId}`);
+  window.history.replaceState(
+    {}, "", `/?tab=${from}&mode=demo&network=sandbox&tx=${transactionId}&demoSession=${getDemoSession()}`,
+  );
   renderWithProviders(<App />);
   const resolve = await screen.findByRole("button", { name: "Resolve Transfer" }, SLOW);
   await waitFor(() => expect(resolve).toBeEnabled());
