@@ -27,6 +27,7 @@ import {
   unsettledCapture,
   withObserved,
 } from "@/features/cards/cardSession";
+import { keepControlDenial } from "@/lib/clockControl";
 import { getEligiblePaymentParticipants, resolveSelectedId } from "@/lib/directoryTargets";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { cn, formatMoney, generateIdempotencyKey } from "@/lib/utils";
@@ -93,8 +94,9 @@ export function CardsView({
     queryKey: ["directory", mode, apiBaseUrl, networkId],
     queryFn: () => api.getNetworkDirectory(networkId),
   });
+  const clockKey = ["clock", mode, apiBaseUrl];
   const clockQuery = useQuery({
-    queryKey: ["clock", mode, apiBaseUrl],
+    queryKey: clockKey,
     queryFn: () => api.getClock(),
   });
   const clock = clockQuery.data;
@@ -220,7 +222,7 @@ export function CardsView({
 
   const clockMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ isCurrentScope }),
+    onMutate: () => ({ isCurrentScope, clockKey }),
     mutationFn: (advanceTo: string) => api.advanceClock({ advanceTo }),
     onSuccess: ({ virtualNow }, _advanceTo, context) => {
       queryClient.invalidateQueries();
@@ -228,9 +230,16 @@ export function CardsView({
       setErrorState(null);
       showToast(`Virtual clock advanced to ${formatVirtualTimestampCompact(virtualNow)}`, "info");
     },
-    onError: (error, _advanceTo, context) => {
+    onError: async (error, _advanceTo, context) => {
+      const isControlDenial =
+        context !== undefined && (await keepControlDenial(queryClient, context.clockKey, error));
       if (!context?.isCurrentScope()) return;
-      queryClient.invalidateQueries({ queryKey: ["clock", mode, apiBaseUrl] });
+      if (isControlDenial) {
+        // The note beside the button says the rest, for as long as it is true.
+        showToast("The virtual clock was not advanced", "warning");
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: context.clockKey });
       fail(error, "The virtual clock was not advanced");
     },
   });

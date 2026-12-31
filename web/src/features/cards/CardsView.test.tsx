@@ -179,7 +179,7 @@ describe("the Cards view on the Live API (#213)", () => {
   /** A server with one hold. `lose` applies the next change of that path and loses its answer. */
   function serve({ controlEnabled = true } = {}) {
     const posts: { path: string; key: string | null; body: unknown }[] = [];
-    const server = { posts, lose: "" };
+    const server = { posts, lose: "", controlEnabled, clockIsDown: false };
     const bank = (id: string) => ({
       id, name: id, type: "BANK", baseUrl: "http://bank", status: "ACTIVE", provenance: "SYNTHETIC",
       capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
@@ -200,7 +200,7 @@ describe("the Cards view on the Live API (#213)", () => {
         return [{ id: "sandbox", name: "Sandbox", currencies: ["USD"], memberIds: ["bank-a", "bank-b"] }];
       }
       if (path === "/api/v1/clock") {
-        return { virtualNow: "2026-01-01T00:00:00Z", baseline: "2026-01-01T00:00:00Z", pendingEvents: 1, controlEnabled };
+        return { virtualNow: "2026-01-01T00:00:00Z", baseline: "2026-01-01T00:00:00Z", pendingEvents: 1, controlEnabled: server.controlEnabled };
       }
       if (path.endsWith("/capture")) {
         hold = {
@@ -217,6 +217,11 @@ describe("the Cards view on the Live API (#213)", () => {
       if (init?.method === "POST") {
         const key = new Headers(init.headers).get("Idempotency-Key");
         posts.push({ path, key, body: init.body && JSON.parse(String(init.body)) });
+      }
+      const isDenied = path.endsWith("/clock/advance") && !server.controlEnabled;
+      if (isDenied || (path === "/api/v1/clock" && server.clockIsDown)) {
+        const code = isDenied ? "SIMULATION_CONTROL_DISABLED" : "UNAVAILABLE";
+        return new Response(JSON.stringify({ code, message: code }), { status: isDenied ? 403 : 503 });
       }
       const body = answer(path);
       if (init?.method === "POST" && server.lose && path.endsWith(server.lose)) {
@@ -239,6 +244,25 @@ describe("the Cards view on the Live API (#213)", () => {
     expect(screen.getByText(/doesn't let clients move its virtual clock/)).toBeVisible();
     expect(button("Capture part")).toBeEnabled();
     expect(server.posts[0].body).toMatchObject({ networkId: "sandbox", ttl: "PT2H" });
+  });
+
+  it("locks the clock after a denial until the server says that it can move again (#210)", async () => {
+    const server = serve();
+    const user = open("live");
+    await press(user, "Authorize");
+    await panel();
+    server.controlEnabled = false;
+    server.clockIsDown = true;
+    await press(user, "Advance clock to expiry");
+    expect(await screen.findByText(/doesn't let clients move its virtual clock/)).toBeVisible();
+    expect(button("Advance clock to expiry")).toBeDisabled();
+
+    server.controlEnabled = true;
+    server.clockIsDown = false;
+    await press(user, "Capture part");
+    await waitFor(() => expect(button("Advance clock to expiry")).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(server.posts.filter(({ path }) => path.endsWith("/clock/advance"))).toHaveLength(1);
   });
 
   it("repeats a request whose answer was lost with its key", async () => {
