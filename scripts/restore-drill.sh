@@ -32,6 +32,7 @@ backup() {
   mkdir "$1"
   local target
   target=$(cd "$1" && pwd)
+  trap "database 'rm -f /tmp/finsim.dump'" EXIT
   # The dump reads the snapshot of the transaction that counts, so both describe one moment
   # although the API goes on writing.
   {
@@ -49,7 +50,6 @@ SQL
     echo 'COMMIT;'
   } | query > "$target/inventory.txt"
   docker compose cp postgres:/tmp/finsim.dump "$target/finsim.dump"
-  database 'rm /tmp/finsim.dump'
   git rev-parse HEAD > "$target/revision.txt"
   (cd "$target" && sha256sum finsim.dump inventory.txt revision.txt > SHA256SUMS)
   echo "Backup written to $target. Copy the whole directory to another host."

@@ -26,7 +26,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V16__interrupted_simulation_runs.sql`: adds nullable `simulation_state.source_run_id` and creates `simulation_interrupted_runs` so restore and reset keep `RESTORE_PENDING` committed until activation finishes and preserve interrupted transition diagnostics across recovery and startup for [#360](https://github.com/mhnuk2007/finsim/issues/360) / [#473](https://github.com/mhnuk2007/finsim/pull/473).
   - `finsim-api/src/main/resources/db/migration/V17__fault_rule_registration_order.sql` persists [fault rule precedence](contract-v1.md#overlapping-fault-rules). Existing rows receive negative ranks in ascending `created_at`, then `id` order. Restores assign ranks from `-N` through `-1` in snapshot array order. New rules use the positive `fault_rule_registration_seq` sequence. Gaps are harmless.
   - `finsim-registry/src/main/resources/db/migration/V18__add_account_inquiry_capability.sql` expands `chk_registry_institution_capabilities_capability` to allow the optional `ACCOUNT_INQUIRY` capability without modifying existing registrations ([ADR 0009](adr/0009-optional-account-inquiry-capability.md), `#171` Phase 2).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V19__seal_restored_journal_entries.sql` replaces the function of `trg_journal_postings_entry_unsealed`, so that journal entries stay sealed after `pg_restore` into a fresh cluster ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -362,7 +363,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V18`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V19`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:
