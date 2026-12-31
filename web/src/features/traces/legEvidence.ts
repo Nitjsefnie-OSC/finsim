@@ -69,6 +69,19 @@ export function readEvidence(transactionId: string, events: TraceEventDto[]): Tr
   return evidence;
 }
 
+/** Whether the trace has a completed leg that its bank got again and answered as a repeat, so applied once. */
+export function showsDuplicateDelivery(transactionId: string, events: TraceEventDto[]): boolean {
+  const applied = new Set<LegName>();
+  for (const event of events) {
+    const call = event.kind === "OUTBOUND_CALL" ? legOf(fields(event.request), transactionId) : null;
+    if (!call || call.query || replyOf(event, false) !== "COMPLETED") continue;
+    const isRepeat = fields(event.response).idempotentReplay === true;
+    if (isRepeat && applied.has(call.leg)) return true;
+    if (!isRepeat) applied.add(call.leg);
+  }
+  return false;
+}
+
 export interface Explanation {
   /** What is known and what is missing. */
   summary: string;

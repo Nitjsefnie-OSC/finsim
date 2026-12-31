@@ -44,7 +44,7 @@ import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
-import { resolveOutcome } from "@/lib/resolveOutcome";
+import { transferOutcome } from "@/lib/transferOutcome";
 import { PUBLIC_SITE_URL } from "@/lib/siteUrl";
 import {
   buildCockpitSearch,
@@ -309,7 +309,7 @@ function AppShell({
     upsertTransfer(tx);
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
     queryClient.invalidateQueries({ queryKey: ["card"] });
-    showToast(...resolveOutcome(tx));
+    showToast(...transferOutcome(tx, true));
   };
   const failLeftResolve = (transactionId: string, error: unknown) => {
     if (!isCurrentScope() || activeTransferIdRef.current !== transactionId) return;
