@@ -280,6 +280,25 @@ describe("the Cards view on the Live API (#213)", () => {
     expect(third).not.toBe(first);
   });
 
+  it("keeps the key of a lost authorization over a change of another hold", async () => {
+    const server = serve();
+    const user = open("live");
+    await press(user, "Authorize");
+    await panel();
+    server.lose = "/authorizations";
+    await press(user, "Authorize");
+    await screen.findByRole("alert");
+    await press(user, "Capture part");
+    await screen.findByText("PARTIALLY_CAPTURED");
+    for (const count of [4, 5]) {
+      await press(user, "Authorize");
+      await waitFor(() => expect(server.posts).toHaveLength(count));
+    }
+    const [, lost, , again, next] = server.posts.map(({ key }) => key);
+    expect(again).toBe(lost);
+    expect(next).not.toBe(lost);
+  });
+
   it("shows a capture whose answer was lost once the server tells of it", async () => {
     const server = serve();
     const user = open("live");
@@ -290,5 +309,10 @@ describe("the Cards view on the Live API (#213)", () => {
     await waitFor(() =>
       expect(timeline()[1]).toEqual(["–", "Capture: COMPLETEDTrace of tx-live"]),
     );
+
+    // The view has shown that capture, so the same one again is a second capture.
+    await press(user, "Capture part");
+    await waitFor(() => expect(server.posts).toHaveLength(3));
+    expect(server.posts[2].key).not.toBe(server.posts[1].key);
   });
 });

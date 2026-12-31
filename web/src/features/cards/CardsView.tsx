@@ -183,14 +183,15 @@ export function CardsView({
         transferId: answer.captureTransferId,
         outcome: answer.captureTransferState,
       };
-      context.onSessionChange(({ holds }) => ({
+      const request = JSON.stringify(change);
+      context.onSessionChange(({ holds, failed }) => ({
         holds: holds.some((known) => known.id === id)
           ? holds.map((known) =>
               known.id === id ? { ...known, steps: [...known.steps, step] } : known,
             )
           : [...holds, { id, steps: [step] }],
         shownId: id,
-        failed: null,
+        failed: failed.filter((each) => each.request !== request && each.holdId !== id),
       }));
       queryClient.setQueryData(holdKey(id), answer);
       setErrorState(null);
@@ -206,18 +207,23 @@ export function CardsView({
     },
     onError: (error, { change, key }, context) => {
       if (!context?.isCurrentScope()) return;
+      const request = JSON.stringify(change);
+      const holdId = change.kind === "AUTHORIZED" ? undefined : change.id;
       context.onSessionChange((current) => ({
         ...current,
-        failed: { request: JSON.stringify(change), key },
+        failed: [
+          ...current.failed.filter((each) => each.request !== request),
+          { request, key, holdId },
+        ],
       }));
       queryClient.invalidateQueries({ queryKey: ["card"] });
       fail(error, "The hold was not changed");
     },
   });
   const send = (change: Change) => {
-    const { failed } = session;
-    const isRepeat = failed?.request === JSON.stringify(change);
-    changeMutation.mutate({ change, key: isRepeat ? failed.key : generateIdempotencyKey("card") });
+    const request = JSON.stringify(change);
+    const failed = session.failed.find((each) => each.request === request);
+    changeMutation.mutate({ change, key: failed?.key ?? generateIdempotencyKey("card") });
   };
 
   const clockMutation = useMutation({
@@ -252,11 +258,15 @@ export function CardsView({
       const known = current.holds.find(({ id }) => id === authorization.authorizationId);
       const steps =
         known && withObserved(known.steps, authorization, capture, () => readLedger(authorization));
-      if (!known || steps === known.steps) return current;
+      if (!known || !steps || steps === known.steps) return current;
+      // Once every failed change of the hold has its step here, the same change again is a new one.
+      const pending = current.failed.filter(({ holdId }) => holdId === known.id);
+      const isSeen = steps.length - known.steps.length >= pending.length;
       return {
         ...current,
+        failed: isSeen ? current.failed.filter((each) => !pending.includes(each)) : current.failed,
         holds: current.holds.map((each) =>
-          each === known ? { ...known, steps: steps ?? known.steps } : each,
+          each === known ? { ...known, steps } : each,
         ),
       };
     });

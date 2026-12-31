@@ -20,15 +20,25 @@ export interface CardHold {
   steps: CardStep[];
 }
 
+export interface FailedRequest {
+  request: string;
+  key: string;
+  /** Missing for a new hold. */
+  holdId?: string;
+}
+
 /** The holds made in this tab. It outlives the view, which goes when another one is opened. */
 export interface CardSession {
   holds: CardHold[];
   shownId: string | null;
-  /** The last request that failed. The same request again gets its key, so that it counts once. */
-  failed: { request: string; key: string } | null;
+  /**
+   * The requests that failed, each until it succeeds or the view sees its hold after it. The same request again
+   * gets its key, so that it counts once.
+   */
+  failed: FailedRequest[];
 }
 
-export const NO_CARDS: CardSession = { holds: [], shownId: null, failed: null };
+export const NO_CARDS: CardSession = { holds: [], shownId: null, failed: [] };
 
 export const isOpen = (state: AuthorizationState) =>
   state === "AUTHORIZED" || state === "PARTIALLY_CAPTURED";
