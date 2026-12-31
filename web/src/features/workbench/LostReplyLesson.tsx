@@ -74,24 +74,24 @@ export function LostReplyLesson({
       </div>
 
       <table className="w-full tabular-nums">
-        <caption className="pb-1 text-left font-semibold">What the banks did</caption>
+        <caption className="pb-1 text-left font-semibold">What the banks did, in USD</caption>
         <thead>
           <tr className="text-left text-slate-600 dark:text-slate-400">
             <th scope="col" className="font-medium">Account</th>
-            <th scope="col" className="text-right font-medium">Before</th>
-            <th scope="col" className="text-right font-medium">Change</th>
-            <th scope="col" className="text-right font-medium">Now</th>
+            <th scope="col" className="pl-2 text-right font-medium">Before</th>
+            <th scope="col" className="pl-2 text-right font-medium">Change</th>
+            <th scope="col" className="pl-2 text-right font-medium">Now</th>
           </tr>
         </thead>
         <tbody>
           {accounts.map(({ role, account, before, change, now }) => (
             <tr key={account}>
               <th scope="row" className="py-0.5 pr-2 text-left font-normal">
-                {role} <span className="font-mono">{account}</span>
+                {role} <span className="block whitespace-nowrap font-mono sm:inline">{account}</span>
               </th>
-              <td className="text-right">{formatMoney(before, "USD")}</td>
-              <td className="text-right font-semibold">{change}</td>
-              <td className="text-right">{formatMoney(now, "USD")}</td>
+              <td className="pl-2 text-right">{formatMoney(before, "").trim()}</td>
+              <td className="pl-2 text-right font-semibold">{change}</td>
+              <td className="pl-2 text-right">{formatMoney(now, "").trim()}</td>
             </tr>
           ))}
         </tbody>

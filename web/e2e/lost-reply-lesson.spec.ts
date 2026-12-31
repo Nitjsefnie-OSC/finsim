@@ -23,8 +23,8 @@ for (const { name, width, height } of VIEWPORTS) {
     await preview(page).getByRole("button", { name: "Run Preset" }).click();
     const result = lesson(page).getByRole("status");
     await expect(result).toContainText("the payment is UNKNOWN");
-    await expect(account(page, "Sender")).toHaveText(["USD 1,000.00", "-50.00", "USD 950.00"]);
-    await expect(account(page, "Recipient")).toHaveText(["USD 500.00", "+50.00", "USD 550.00"]);
+    await expect(account(page, "Sender")).toHaveText(["1,000.00", "-50.00", "950.00"]);
+    await expect(account(page, "Recipient")).toHaveText(["500.00", "+50.00", "550.00"]);
     await expect(lesson(page)).toContainText("Credit: Not known: no usable answer from bank-b.");
 
     await lesson(page).getByRole("button", { name: "Resolve the lesson's payment" }).click();
@@ -33,11 +33,9 @@ for (const { name, width, height } of VIEWPORTS) {
 
     await lesson(page).getByRole("button", { name: "Send the same request again" }).click();
     await expect(result).toContainText("answered the second request with the first payment");
-    await expect(account(page, "Recipient")).toHaveText(["USD 500.00", "+50.00", "USD 550.00"]);
+    await expect(account(page, "Recipient")).toHaveText(["500.00", "+50.00", "550.00"]);
 
-    const box = (await lesson(page).boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(await lesson(page).evaluate((panel) => panel.scrollWidth - panel.clientWidth)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -85,12 +83,12 @@ test("a refused payment is told as such, and a fresh Demo runs the lesson again"
   await preview(page).getByRole("button", { name: "Run Preset" }).click();
   const result = lesson(page).getByRole("status");
   await expect(result).toContainText("the payment ended REJECTED (AM04)");
-  await expect(account(page, "Sender")).toHaveText(["USD 20.00", "0.00", "USD 20.00"]);
+  await expect(account(page, "Sender")).toHaveText(["20.00", "0.00", "20.00"]);
   await expect(lesson(page).getByRole("button", { name: /Resolve/ })).toHaveCount(0);
 
   page.once("dialog", (dialog) => dialog.accept());
   await lesson(page).getByRole("button", { name: "Restart in a fresh Demo" }).click();
   await preview(page).getByRole("button", { name: "Run Preset" }).click();
   await expect(result).toContainText("the payment is UNKNOWN");
-  await expect(account(page, "Sender")).toHaveText(["USD 1,000.00", "-50.00", "USD 950.00"]);
+  await expect(account(page, "Sender")).toHaveText(["1,000.00", "-50.00", "950.00"]);
 });

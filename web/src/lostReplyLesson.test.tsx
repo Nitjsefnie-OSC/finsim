@@ -63,8 +63,8 @@ describe("the lesson about a lost reply (#314)", () => {
     const user = open(LINK);
     const panel = await run(user);
 
-    expect(await row(/Sender/)).toEqual(["USD 1,000.00", "-50.00", "USD 950.00"]);
-    expect(await row(/Recipient/)).toEqual(["USD 500.00", "+50.00", "USD 550.00"]);
+    expect(await row(/Sender/)).toEqual(["1,000.00", "-50.00", "950.00"]);
+    expect(await row(/Recipient/)).toEqual(["500.00", "+50.00", "550.00"]);
     expect(await within(panel).findByText("Debit: Confirmed by bank-a.")).toBeVisible();
     expect(within(panel).getByText("Credit: Not known: no usable answer from bank-b.")).toBeVisible();
     expect(within(panel).getByRole("status")).toHaveTextContent("the payment is UNKNOWN");
@@ -79,7 +79,7 @@ describe("the lesson about a lost reply (#314)", () => {
     await waitFor(() =>
       expect(within(panel).getByRole("status")).toHaveTextContent("answered the second request with the first payment"),
     );
-    expect(await row(/Recipient/)).toEqual(["USD 500.00", "+50.00", "USD 550.00"]);
+    expect(await row(/Recipient/)).toEqual(["500.00", "+50.00", "550.00"]);
     expect(listDemoTransfers()).toHaveLength(1);
   });
 
@@ -90,7 +90,7 @@ describe("the lesson about a lost reply (#314)", () => {
     await preview();
     expect(listDemoTransfers()).toHaveLength(0);
     await run(user);
-    expect(await row(/Sender/)).toEqual(["USD 1,000.00", "-50.00", "USD 950.00"]);
+    expect(await row(/Sender/)).toEqual(["1,000.00", "-50.00", "950.00"]);
   });
 
   it("says that a refused payment is not what the lesson describes", async () => {
@@ -103,7 +103,7 @@ describe("the lesson about a lost reply (#314)", () => {
     const user = open(LINK);
     const panel = await run(user);
     expect(within(panel).getByRole("status")).toHaveTextContent("did not go as the lesson describes: the payment ended REJECTED (AM04)");
-    expect(await row(/Sender/)).toEqual(["USD 20.00", "0.00", "USD 20.00"]);
+    expect(await row(/Sender/)).toEqual(["20.00", "0.00", "20.00"]);
     expect(within(panel).queryByRole("button", { name: /Resolve/ })).toBeNull();
   });
 
