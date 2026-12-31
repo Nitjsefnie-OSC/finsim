@@ -26,7 +26,7 @@ The [Cards view](https://finsim.mhnuk2007.tech/cockpit/?tab=cards&mode=demo&netw
 
 The timeline gives the virtual time of each step and links a capture to its trace. Holds, voids and expiries call no participant and have no trace. While a capture is `UNKNOWN`, capture and void are blocked, and the view leads to **Resolve Transfer** in Traces.
 
-The API has no list of authorizations, so the view shows the holds made in the current tab, until a reload or a reset. In Live mode the balances are missing, because the API has no endpoint for them yet ([#172](https://github.com/mhnuk2007/finsim/issues/172)).
+The API has no list of authorizations, so the view shows the holds made in the current tab, until a reload, a reset or a restore. In Live mode the balances are missing, because the API has no endpoint for them yet ([#172](https://github.com/mhnuk2007/finsim/issues/172)).
 
 ## Capture and recovery
 

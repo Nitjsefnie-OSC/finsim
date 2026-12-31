@@ -386,6 +386,16 @@ function AppShell({
     }, 0);
   };
 
+  // As after a reset, the views must be in the new scope before a dropped change reports its error.
+  const handleDemoRestored = () => {
+    flushSync(() => {
+      setActiveTransfer(null);
+      setPendingTxId(null);
+      bumpScope();
+    });
+    queryClient.invalidateQueries();
+  };
+
   const handleSaveLiveConnection = (trimmedUrl: string, trimmedToken: string) => {
     const persisted = setStoredApiBaseUrl(trimmedUrl);
     onApiBaseUrlChange(trimmedUrl);
@@ -621,6 +631,9 @@ function AppShell({
               apiBaseUrl={apiBaseUrl}
               operatorToken={operatorToken}
               isCurrentScope={isCurrentScope}
+              run={run}
+              onResetDemo={handleResetDemo}
+              onDemoRestored={handleDemoRestored}
             />
 
             {/* Dual-Mode Switcher */}
@@ -816,7 +829,7 @@ function UnavailableDemoPayment({
         </p>
         <p>
           {expired
-            ? "It belonged to a Demo session that has ended or runs in another tab. Demo payments are kept in one tab until a reload or a Reset. A payment of this session can have the same ID, and it is another one."
+            ? "It belonged to a Demo session that has ended or runs in another tab. Demo payments are kept in one tab until a reload, a Reset or a restored snapshot. A payment of this session can have the same ID, and it is another one."
             : "This Demo session has no payment with this ID."}
         </p>
       </div>

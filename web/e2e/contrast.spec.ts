@@ -130,6 +130,10 @@ const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
       await visit(page, "/?tab=workbench");
       await page.getByRole("button", { name: /Virtual/ }).click();
       await expect(page.getByRole("dialog", { name: "Virtual Clock Controls" })).toBeVisible();
+      await page.getByLabel("Snapshot name").fill("start");
+      await page.getByRole("button", { name: "Save Snapshot" }).click();
+      await expect(page.getByRole("button", { name: "Restore start" })).toBeEnabled();
+      await toastsGone(page);
     },
   },
   {
