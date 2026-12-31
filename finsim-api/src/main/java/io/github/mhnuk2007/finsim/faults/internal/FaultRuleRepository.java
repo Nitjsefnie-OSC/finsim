@@ -17,9 +17,11 @@ public interface FaultRuleRepository extends JpaRepository<FaultRuleEntity, Stri
   @Query("select f from FaultRuleEntity f order by f.registrationOrder, f.id")
   List<FaultRuleEntity> findInRegistrationOrder();
 
+  /** Leaves out the rules whose count is used up, which every outbound call would load again. */
   @Query(
-      "select f from FaultRuleEntity f where upper(f.targetInstitution) = upper(:target) order by f.registrationOrder, f.id")
-  List<FaultRuleEntity> findByTargetInstitutionIgnoreCase(
+      "select f from FaultRuleEntity f where upper(f.targetInstitution) = upper(:target) "
+          + "and (f.remainingCount is null or f.remainingCount > 0) order by f.registrationOrder, f.id")
+  List<FaultRuleEntity> findActiveByTargetInstitutionIgnoreCase(
       @Param("target") String targetInstitution);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)

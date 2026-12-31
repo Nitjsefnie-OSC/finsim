@@ -326,7 +326,7 @@ public class FaultService {
   }
 
   private Optional<Evaluation> evaluateOnce(String target, String stage) {
-    List<FaultRuleEntity> entities = repository.findByTargetInstitutionIgnoreCase(target);
+    List<FaultRuleEntity> entities = repository.findActiveByTargetInstitutionIgnoreCase(target);
     List<FaultRule> activeRules = orderedActive(entities).map(FaultRuleEntity::toDomain).toList();
 
     if (activeRules.isEmpty()) {

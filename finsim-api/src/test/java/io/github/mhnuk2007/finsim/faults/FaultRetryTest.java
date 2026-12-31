@@ -38,7 +38,7 @@ class FaultRetryTest {
               return rows;
             });
     when(repository.findInRegistrationOrder()).thenReturn(rows);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-a")).thenReturn(rows);
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-a")).thenReturn(rows);
     when(repository.decrementRemainingCountIfPositive(anyString(), any()))
         .thenAnswer(
             call -> {
