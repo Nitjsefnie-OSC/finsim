@@ -310,6 +310,14 @@ export function TraceWaterfall({
                 {transfer.emittedBy ? ` (${transfer.emittedBy})` : ""}
               </span>
             )}
+            {mode === "demo" && (
+              <span
+                className="text-[11px] text-slate-600 dark:text-slate-400"
+                title="This payment and its link end with a reload or a Reset, and no other tab has them."
+              >
+                This session only
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400">
             <span>

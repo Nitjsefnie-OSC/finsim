@@ -59,6 +59,7 @@ describe("urlState helpers", () => {
       mode: "live",
       networkId: "fednow",
       txId: "tx-1",
+      demoSession: null,
     });
 
     expect(parseCockpitUrlState("?tab=invalid&transactionId=tx-alias", "demo")).toEqual({
@@ -66,6 +67,7 @@ describe("urlState helpers", () => {
       mode: "demo",
       networkId: "sandbox",
       txId: "tx-alias",
+      demoSession: null,
     });
   });
 
@@ -77,6 +79,7 @@ describe("urlState helpers", () => {
           mode: "live",
           networkId: "sandbox",
           txId: "tx-9",
+          demoSession: "s-1",
         },
         "?transactionId=tx-old&utm=ignored",
       ),
@@ -88,6 +91,7 @@ describe("urlState helpers", () => {
         mode: "demo",
         networkId: "sandbox",
         txId: null,
+        demoSession: "s-1",
       }),
     ).toBe("?tab=workbench&mode=demo&network=sandbox");
   });

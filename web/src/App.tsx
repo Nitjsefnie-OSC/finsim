@@ -44,7 +44,7 @@ import {
   parseCockpitUrlState,
 } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
-import { hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
+import { getDemoSession, hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
 
 const PUBLIC_SITE_URL = (
   import.meta.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech"
@@ -77,6 +77,7 @@ interface AppShellProps {
   setActiveTransfer: React.Dispatch<React.SetStateAction<TransferResponse | null>>;
   pendingTxId: string | null;
   setPendingTxId: React.Dispatch<React.SetStateAction<string | null>>;
+  pendingDemoSession: string | null;
   scopeEpoch: number;
   setScopeEpoch: React.Dispatch<React.SetStateAction<number>>;
 }
@@ -96,6 +97,7 @@ function AppShell({
   setActiveTransfer,
   pendingTxId,
   setPendingTxId,
+  pendingDemoSession,
   scopeEpoch,
   setScopeEpoch,
 }: AppShellProps) {
@@ -170,10 +172,13 @@ function AppShell({
     queryFn: () => api.listNetworks(),
   });
 
+  // The next Demo session uses the same IDs again, so an ID alone can name another payment.
+  const isExpiredDemoLink =
+    mode === "demo" && Boolean(pendingTxId) && pendingDemoSession !== getDemoSession();
   const deepLinkedTransferQuery = useQuery({
-    queryKey: ["transfer", mode, apiBaseUrl, pendingTxId],
+    queryKey: ["transfer", mode, apiBaseUrl, pendingTxId, pendingDemoSession],
     queryFn: () => api.getTransfer(pendingTxId!),
-    enabled: Boolean(pendingTxId) && typeof api.getTransfer === "function",
+    enabled: Boolean(pendingTxId) && !isExpiredDemoLink && typeof api.getTransfer === "function",
     retry: false,
   });
 
@@ -188,7 +193,7 @@ function AppShell({
     if (isRequestedNetworkInvalid) {
       setNetworkId(networks[0].id);
       setActiveTransfer(null);
-      setPendingTxId(null);
+      if (!isExpiredDemoLink) setPendingTxId(null);
       setScopeEpoch((n) => n + 1);
     }
   }, [
@@ -252,15 +257,17 @@ function AppShell({
   };
 
   useEffect(() => {
-    if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
+    if (!pendingTxId || isExpiredDemoLink) return;
+    if (isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
       openTransfer(deepLinkedTransferQuery.data);
-    } else if (deepLinkedTransferQuery.isError) {
+    } else if (deepLinkedTransferQuery.isError && mode === "live") {
       showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
       setPendingTxId(null);
     }
   }, [
     pendingTxId,
+    isExpiredDemoLink,
     deepLinkedTransferQuery.data,
     deepLinkedTransferQuery.isError,
     mode,
@@ -628,6 +635,13 @@ function AppShell({
         </header>
 
         <main className="flex-1 p-5">
+          {pendingTxId && mode === "demo" && (isExpiredDemoLink || deepLinkedTransferQuery.isError) && (
+            <UnavailableDemoPayment
+              transactionId={pendingTxId}
+              expired={isExpiredDemoLink}
+              onDismiss={() => setPendingTxId(null)}
+            />
+          )}
           {tab === "workbench" && (
             <WorkbenchView
               mode={mode}
@@ -672,6 +686,42 @@ function AppShell({
   );
 }
 
+function UnavailableDemoPayment({
+  transactionId,
+  expired,
+  onDismiss,
+}: {
+  transactionId: string;
+  expired: boolean;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label="Payment not available"
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">
+          Payment <span className="font-mono">{transactionId}</span> is not available
+        </p>
+        <p>
+          {expired
+            ? "It belonged to a Demo session that has ended or runs in another tab. Demo payments are kept in one tab until a reload or a Reset. A payment of this session can have the same ID, and it is another one."
+            : "This Demo session has no payment with this ID."}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 function AppContent() {
   const queryClient = useQueryClient();
   const [initialSearch] = useState(() => window.location.search);
@@ -688,6 +738,7 @@ function AppContent() {
   );
   const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(null);
   const [pendingTxId, setPendingTxId] = useState<string | null>(initialUrlState.txId ?? null);
+  const [pendingDemoSession, setPendingDemoSession] = useState(initialUrlState.demoSession);
   const [scopeEpoch, setScopeEpoch] = useState(0);
 
   useEffect(() => {
@@ -697,6 +748,7 @@ function AppContent() {
         mode,
         networkId,
         txId: activeTransfer?.transactionId ?? pendingTxId ?? null,
+        demoSession: activeTransfer ? getDemoSession() : pendingDemoSession,
       },
       window.location.search,
     );
@@ -708,7 +760,7 @@ function AppContent() {
       );
     }
     syncRobotsMeta(evaluateCockpitRobotsContent(initialSearch, nextSearch));
-  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId]);
+  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId, pendingDemoSession]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -724,6 +776,7 @@ function AppContent() {
       });
       setActiveTransfer(null);
       setPendingTxId(nextState.txId ?? null);
+      setPendingDemoSession(nextState.demoSession);
       setScopeEpoch((n) => n + 1);
     };
     window.addEventListener("popstate", handlePopState);
@@ -747,6 +800,7 @@ function AppContent() {
         setActiveTransfer={setActiveTransfer}
         pendingTxId={pendingTxId}
         setPendingTxId={setPendingTxId}
+        pendingDemoSession={pendingDemoSession}
         scopeEpoch={scopeEpoch}
         setScopeEpoch={setScopeEpoch}
       />

@@ -169,3 +169,34 @@ test("Reset asks before it removes payments and fault rules", async ({ page }) =
   await page.getByRole("button", { name: "Workbench", exact: true }).last().click();
   await expect(page.getByText("bank-a:ACC-1: USD 1,000.00")).toBeVisible();
 });
+
+test("a Demo link never opens the payment of a later session with the same ID", async ({ page }) => {
+  const send = async (amount: string, reference: string) => {
+    await page.getByLabel("Amount").fill(amount);
+    await page.getByLabel("Reference").fill(reference);
+    await page.getByRole("button", { name: "Send Transfer" }).click();
+    await expect(page.getByText(`ref: ${reference}`)).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tx=tx-00001&demoSession=/);
+  };
+  await page.goto("/");
+  await send("50", "old-payment");
+  // The old link stays behind as a history entry of its own.
+  await page.evaluate(() => window.history.pushState(null, "", window.location.href));
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page).not.toHaveURL(/[?&]tx=/);
+  await send("25", "new-payment");
+
+  const note = page.getByRole("status", { name: "Payment not available" });
+  await page.goBack();
+  await expect(note).toContainText("Demo session that has ended");
+  await expect(page.getByText(/^ref: /)).toHaveCount(0);
+
+  await page.goForward();
+  await expect(page.getByText("ref: new-payment")).toBeVisible();
+  await expect(note).toHaveCount(0);
+
+  await page.reload();
+  await expect(note).toContainText("Demo session that has ended");
+  await expect(page.getByText(/^ref: /)).toHaveCount(0);
+});
