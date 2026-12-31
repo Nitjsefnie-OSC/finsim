@@ -180,6 +180,13 @@ describe("describeTopology", () => {
     );
   });
 
+  it("names the suspended banks", () => {
+    const suspended = [banks[0], { ...banks[1], status: "SUSPENDED" } as Institution];
+    expect(describeTopology(suspended, null)).toBe(
+      "The FinSim Switch connects bank-a, bank-b. Suspended: bank-b. No transfer is shown.",
+    );
+  });
+
   type Case = [Partial<TransferResponse>, string];
   it.each<Case>([
     [{ state: "COMPLETED" }, "State: COMPLETED. bank-b: DEBIT OK. bank-a: CREDIT OK."],

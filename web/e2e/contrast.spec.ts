@@ -58,6 +58,25 @@ const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
   },
   { name: "Network", open: (page) => visit(page, "/?tab=network") },
   {
+    name: "Network with a suspended bank",
+    open: async (page) => {
+      await visit(page, "/?tab=network");
+      await page.getByRole("button", { name: "Suspend bank-b" }).click();
+      await expect(page.getByRole("button", { name: "Reactivate bank-b" })).toBeVisible();
+      await toastsGone(page);
+    },
+  },
+  {
+    name: "Workbench with a suspended bank",
+    open: async (page) => {
+      await visit(page, "/?tab=network");
+      await page.getByRole("button", { name: "Suspend bank-b" }).click();
+      await page.getByRole("button", { name: "Workbench", exact: true }).click();
+      await expect(page.locator(".react-flow__node").getByText("SUSPENDED")).toBeVisible();
+      await toastsGone(page);
+    },
+  },
+  {
     name: "Virtual Clock panel",
     open: async (page) => {
       await visit(page, "/?tab=workbench");

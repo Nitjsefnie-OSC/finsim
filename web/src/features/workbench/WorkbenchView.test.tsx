@@ -22,6 +22,8 @@ vi.mock("@xyflow/react", async (importOriginal) => {
 const { api } = vi.hoisted(() => ({
   api: {
     getNetworkDirectory: vi.fn(),
+    listNetworks: vi.fn(),
+    listInstitutions: vi.fn(),
     listFaults: vi.fn(),
     getTrace: vi.fn(),
     clearFaults: vi.fn(),
@@ -118,6 +120,8 @@ beforeEach(() => {
       },
     ],
   });
+  api.listNetworks.mockResolvedValue([]);
+  api.listInstitutions.mockResolvedValue([]);
   api.listFaults.mockResolvedValue([]);
   api.getTrace.mockResolvedValue({ transactionId: "tx-happy", events: [] });
   api.clearFaults.mockResolvedValue(undefined);
@@ -673,6 +677,45 @@ describe("Issue #351: submit only visible eligible directory targets", () => {
     expect(api.createTransferWithMeta.mock.calls[0]?.[2]).toMatchObject({
       from: { institutionId: "bank-2" },
       to: { institutionId: "bank-3" },
+    });
+  });
+
+  it("offers a suspended member last and shows how FinSim refuses its payment (#212)", async () => {
+    const user = userEvent.setup();
+    const suspended = { ...bank("bank-1"), status: "SUSPENDED" };
+    api.getNetworkDirectory.mockResolvedValue({
+      networkId: "sandbox",
+      name: "Custom",
+      currencies: ["USD"],
+      participants: [bank("bank-2"), bank("bank-3")],
+    });
+    api.listInstitutions.mockResolvedValue([suspended, bank("bank-2"), bank("bank-3")]);
+    api.listNetworks.mockResolvedValue([{ id: "sandbox", memberIds: ["bank-1", "bank-2", "bank-3"] }]);
+    renderWorkbench();
+
+    const toSelect = await screen.findByLabelText<HTMLSelectElement>("To Institution");
+    await waitFor(() =>
+      expect([...toSelect.options].map((o) => o.textContent)).toEqual([
+        "bank-2",
+        "bank-3",
+        "bank-1 (suspended)",
+      ]),
+    );
+    expect(toSelect).toHaveValue("bank-3");
+
+    api.createTransfer.mockRejectedValueOnce(
+      Object.assign(new Error("Institution 'bank-1' is suspended and cannot process transactions."), {
+        status: 422,
+        code: "INSTITUTION_SUSPENDED",
+      }),
+    );
+    await user.selectOptions(toSelect, "bank-1");
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/INSTITUTION_SUSPENDED.*bank-1/);
+    expect(api.createTransferWithMeta.mock.calls[0]?.[2]).toMatchObject({
+      from: { institutionId: "bank-2" },
+      to: { institutionId: "bank-1" },
     });
   });
 

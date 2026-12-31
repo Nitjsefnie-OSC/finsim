@@ -533,6 +533,8 @@ const operations: {
 }[] = [
   { name: "listInstitutions", call: (api) => api.listInstitutions(), valid: [activeInstitution], wrong: [{ id: "bank-a" }] },
   { name: "registerInstitution", call: (api) => api.registerInstitution(institution), valid: activeInstitution, wrong: [activeInstitution] },
+  { name: "updateInstitutionStatus", call: (api) => api.updateInstitutionStatus("bank-a", "SUSPENDED"), valid: { ...activeInstitution, status: "SUSPENDED" }, wrong: { ...activeInstitution, status: undefined } },
+  { name: "createNetwork", call: (api) => api.createNetwork({ id: "sandbox", name: "Sandbox", currencies: ["USD"] }), valid: network, wrong: { ...network, memberIds: null } },
   { name: "listNetworks", call: (api) => api.listNetworks(), valid: [network], wrong: { items: [network] } },
   { name: "getNetworkDirectory", call: (api) => api.getNetworkDirectory("sandbox"), valid: directory, wrong: { ...directory, participants: null } },
   { name: "addNetworkMember", call: (api) => api.addNetworkMember("sandbox", "bank-a"), valid: network, wrong: { ...network, memberIds: "bank-a" } },
@@ -616,10 +618,39 @@ describe("successful Live API answers (#355)", () => {
   it.each([
     { name: "deleteFault", call: (api: Api) => api.deleteFault("flt-1") },
     { name: "clearFaults", call: (api: Api) => api.clearFaults() },
+    { name: "removeNetworkMember", call: (api: Api) => api.removeNetworkMember("sandbox", "bank-a") },
   ])("$name accepts a 204 and nothing else", async ({ call }) => {
     await expect(call(answerWith(null, 204))).resolves.toBeUndefined();
     await expect(call(answerWith(HTML))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
     await expect(call(answerWith(""))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it.each<{ call: (api: Api) => Promise<unknown>; method: string; path: string; body: unknown }>([
+    {
+      call: (api) => api.createNetwork({ id: "custom", name: "Custom", currencies: ["EUR"] }),
+      method: "POST",
+      path: "/api/v1/networks",
+      body: { id: "custom", name: "Custom", currencies: ["EUR"] },
+    },
+    {
+      call: (api) => api.updateInstitutionStatus("bank a", "SUSPENDED"),
+      method: "PATCH",
+      path: "/api/v1/institutions/bank%20a",
+      body: { status: "SUSPENDED" },
+    },
+    {
+      call: (api) => api.removeNetworkMember("net/1", "bank a"),
+      method: "DELETE",
+      path: "/api/v1/networks/net%2F1/members/bank%20a",
+      body: undefined,
+    },
+  ])("sends $method $path", async ({ call, method, path, body }) => {
+    await call(answerWith(null, 204)).catch(() => undefined);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe(`https://finsim.example.com${path}`);
+    expect(init?.method).toBe(method);
+    expect(init?.body && JSON.parse(String(init.body))).toEqual(body);
   });
 
   it("refuses a Resolve answer for another transfer", async () => {

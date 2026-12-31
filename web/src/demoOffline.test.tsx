@@ -96,6 +96,17 @@ const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
     "Join sandbox",
   ],
   [
+    "a new network",
+    async () => {
+      await open("network");
+      fireEvent.change(screen.getByLabelText("Network ID"), { target: { value: "custom-net" } });
+      fireEvent.change(screen.getByLabelText("Network Name"), { target: { value: "Custom" } });
+    },
+    "Create Network",
+  ],
+  ["a suspended institution", () => open("network"), "Suspend bank-b"],
+  ["a removed member", () => open("network"), "Remove bank-b from sandbox"],
+  [
     "a clock advance",
     async () => {
       await open("workbench");

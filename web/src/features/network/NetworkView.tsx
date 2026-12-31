@@ -19,7 +19,7 @@ import {
 } from "@/components/shared/MutationAlert";
 import { InstitutionStatusBadge, SyntheticBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
-import { withSuspendedMembers } from "@/lib/directoryTargets";
+import { withAbsentMembers } from "@/lib/directoryTargets";
 import { cn } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 
@@ -341,7 +341,8 @@ export function NetworkView({
 
   const directory = directoryQuery.data;
   const networks = networksQuery.data ?? [];
-  const members = withSuspendedMembers(
+  // A member stays in the list while a status or a membership is read again, and suspended ones always.
+  const members = withAbsentMembers(
     directory?.participants ?? [],
     networks.find((n) => n.id === networkId),
     institutionsQuery.data,
