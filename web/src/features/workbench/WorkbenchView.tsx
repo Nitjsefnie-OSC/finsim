@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   Terminal,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { getStoredOperatorToken } from "@/api/client";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -64,6 +64,7 @@ import {
 } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import { resolveOutcome } from "@/lib/resolveOutcome";
+import { useSharedValue } from "@/lib/useSharedValue";
 import { getDemoAccounts } from "@/mocks/demoEngine";
 
 const PRESET_BUTTONS = [
@@ -96,6 +97,8 @@ const PRESET_BUTTONS = [
     iconClassName: "text-rose-600 dark:text-rose-400",
   },
 ];
+
+const NO_FAULTS: FaultRuleDto[] = [];
 
 interface WorkbenchViewProps {
   mode: ConnectionMode;
@@ -580,6 +583,16 @@ export function WorkbenchView({
     }
   };
 
+  // The graph gets one function for all renders, so that a key in the form does not draw it again.
+  const latestQuickToggle = useRef(quickToggleTimeout);
+  useLayoutEffect(() => {
+    latestQuickToggle.current = quickToggleTimeout;
+  });
+  const onQuickToggleTimeout = useCallback(
+    (institutionId: string) => void latestQuickToggle.current(institutionId),
+    [],
+  );
+
   const openPreview = (preset: WorkbenchPreset, trigger: HTMLButtonElement) => {
     previewTriggerRef.current = trigger;
     setPreviewed(preset);
@@ -716,7 +729,7 @@ export function WorkbenchView({
     replayMutation.isPending ||
     conflictMutation.isPending;
 
-  const faults = faultsQuery.data ?? [];
+  const faults = faultsQuery.data ?? NO_FAULTS;
   const fromPlaceholder = directoryQuery.isPending
     ? "Loading participants…"
     : directoryQuery.isError
@@ -731,14 +744,15 @@ export function WorkbenchView({
       : participants.length === 0
         ? "No eligible institutions"
         : "No credit-capable institutions";
-  const demoAccounts =
+  const demoAccounts = useSharedValue(
     mode === "demo"
       ? Object.fromEntries(
           Object.entries(getDemoAccounts()).filter(
             ([, account]) => !account.closed && account.currency === "USD",
           ),
         )
-      : null;
+      : undefined,
+  );
 
   return (
     <div className="space-y-4">
@@ -795,8 +809,8 @@ export function WorkbenchView({
             participants={participants}
             faults={faults}
             activeTransfer={activeTransfer}
-            onQuickToggleTimeout={quickToggleTimeout}
-            demoAccounts={demoAccounts ?? undefined}
+            onQuickToggleTimeout={onQuickToggleTimeout}
+            demoAccounts={demoAccounts}
           />
 
           {demoAccounts && (
