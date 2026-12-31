@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { TransferResponse } from "@/api/types";
 import { StateBadge } from "@/components/shared/StateBadge";
-import { describeLeg, type TransferEvidence } from "@/features/traces/legEvidence";
+import { describeLeg, explainUnknown, type TransferEvidence } from "@/features/traces/legEvidence";
 import {
   EXPECTED_CHANGE,
   type LessonBalances,
@@ -105,7 +105,7 @@ export function LostReplyLesson({
         </dl>
       )}
 
-      <p role="status">{outcome(transfer, isExpected, replayed)}</p>
+      <p role="status">{outcome(transfer, evidence, isExpected, replayed)}</p>
       {!isShown && (
         <p>
           The Workbench shows another payment now. The balances above include it. Restart the lesson
@@ -135,10 +135,16 @@ export function LostReplyLesson({
   );
 }
 
-function outcome(transfer: TransferResponse, isExpected: boolean, replayed: boolean): string {
+function outcome(
+  transfer: TransferResponse,
+  evidence: TransferEvidence,
+  isExpected: boolean,
+  replayed: boolean,
+): string {
   const expected = `Expected: ${EXPECTED_CHANGE[SENDER]} for the sender and ${EXPECTED_CHANGE[RECIPIENT]} for the recipient.`;
   if (transfer.state === "UNKNOWN") {
-    return "The recipient's bank applied the credit, but its reply was lost. FinSim must not guess, so the payment is UNKNOWN. Resolve asks the banks and sends no second payment.";
+    const { summary, detail } = explainUnknown(transfer, evidence);
+    return `${summary} FinSim must not guess, so the payment is UNKNOWN. ${detail}`;
   }
   if (transfer.state !== "COMPLETED") {
     const reason = transfer.reasonCode ? ` (${transfer.reasonCode})` : "";

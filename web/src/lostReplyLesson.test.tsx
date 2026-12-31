@@ -67,7 +67,9 @@ describe("the lesson about a lost reply (#314)", () => {
     expect(await row(/Recipient/)).toEqual(["500.00", "+50.00", "550.00"]);
     expect(await within(panel).findByText("Debit: Confirmed by bank-a.")).toBeVisible();
     expect(within(panel).getByText("Credit: Not known: no usable answer from bank-b.")).toBeVisible();
-    expect(within(panel).getByRole("status")).toHaveTextContent("the payment is UNKNOWN");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Sender debited. Recipient confirmation missing. FinSim must not guess, so the payment is UNKNOWN.",
+    );
 
     await user.click(within(panel).getByRole("button", { name: "Resolve the lesson's payment" }));
     await waitFor(() =>
@@ -105,6 +107,26 @@ describe("the lesson about a lost reply (#314)", () => {
     expect(within(panel).getByRole("status")).toHaveTextContent("did not go as the lesson describes: the payment ended REJECTED (AM04)");
     expect(await row(/Sender/)).toEqual(["20.00", "0.00", "20.00"]);
     expect(within(panel).queryByRole("button", { name: /Resolve/ })).toBeNull();
+  });
+
+  it("claims nothing about the credit when the debit is what got no answer", async () => {
+    const send = demoEngine.createTransfer.bind(demoEngine);
+    vi.spyOn(demoEngine, "createTransfer").mockImplementation((...args) => {
+      demoEngine.addFault({
+        target: PRESET_FROM.institutionId,
+        type: "TIMEOUT",
+        stage: "DEBIT",
+        behavior: "BEFORE_PROCESSING",
+        times: 1,
+      });
+      return send(...args);
+    });
+    const user = open(LINK);
+    const panel = await run(user);
+    expect(await within(panel).findByText("Debit: Not known: no usable answer from bank-a.")).toBeVisible();
+    const status = within(panel).getByRole("status");
+    expect(status).toHaveTextContent("Check whether the sender was debited. FinSim must not guess, so the payment is UNKNOWN.");
+    expect(status).toHaveTextContent("The credit was not sent.");
   });
 
   it("goes with Cancel, and the address no longer asks for it", async () => {
