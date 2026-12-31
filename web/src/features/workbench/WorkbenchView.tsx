@@ -100,7 +100,7 @@ interface WorkbenchViewProps {
   onTransferCreated: (tx: TransferResponse) => void;
   /** Takes the result of a Resolve that ended after this view was left. */
   onLeftResolve?: (tx: TransferResponse) => void;
-  /** Takes the failure of one. */
+  /** Takes the failure of one, and one that must not replace the error of a newer request. */
   onLeftResolveError?: (transactionId: string, error: unknown) => void;
   onOpenLiveAuth?: () => void;
   scopeEpoch?: number;
@@ -479,11 +479,13 @@ export function WorkbenchView({
     },
   });
 
-  // A newer transfer can become the active one while a Resolve runs.
+  // A newer transfer can become the active one while a Resolve runs, and a newer request can fail.
   const activeTransferId = useRef(activeTransfer?.transactionId);
+  const latestError = useRef(errorState);
   useLayoutEffect(() => {
     activeTransferId.current = activeTransfer?.transactionId;
-  }, [activeTransfer]);
+    latestError.current = errorState;
+  }, [activeTransfer, errorState]);
   const resolveScope = { mode, apiBaseUrl, networkId, scopeEpoch };
   const resolving = useResolving(resolveScope, activeTransfer?.transactionId);
   const resolveMutation = useMutation({
@@ -514,7 +516,8 @@ export function WorkbenchView({
       showToast(...resolveOutcome(tx));
     },
     onError: (err, { id }, context) => {
-      if (!context?.isStillShown()) {
+      const newerError = latestError.current !== null && latestError.current !== context?.shownError;
+      if (!context?.isStillShown() || newerError) {
         context?.onLeftResolveError?.(id, err);
         return;
       }

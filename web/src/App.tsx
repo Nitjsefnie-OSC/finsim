@@ -268,8 +268,9 @@ function AppShell({
   };
   const failLeftResolve = (transactionId: string, error: unknown) => {
     if (!isCurrentScope() || activeTransferIdRef.current !== transactionId) return;
+    const reason = formatMutationError(error, "Resolve failed", Boolean(getStoredOperatorToken()));
     showToast(
-      formatMutationError(error, "Resolve failed", Boolean(getStoredOperatorToken())),
+      `Could not resolve transfer ${transactionId}: ${reason}`,
       isOperatorGuardError(error) ? "warning" : "error",
     );
   };

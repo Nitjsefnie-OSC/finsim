@@ -344,18 +344,87 @@ describe("App and Workbench scope integration", () => {
     }
   });
 
-  it("keeps the error of a newer request when a Resolve that started before it succeeds", async () => {
-    const { user, succeed } = await resolveSlowly("workbench");
+  it.each([
+    ["succeeds", "Transfer tx-delayed resolved (COMPLETED)"],
+    ["fails", "Could not resolve transfer tx-delayed: No answer from the server"],
+  ])("keeps the error of a newer request when a Resolve that started before it %s", async (outcome, said) => {
+    const { user, succeed, fail } = await resolveSlowly("workbench");
     const send = screen.getByRole("button", { name: "Send Transfer" });
     await waitFor(() => expect(send).toBeEnabled());
     api.createTransfer.mockRejectedValueOnce(new Error("The newer request failed"));
     await user.click(send);
     const error = await screen.findByRole("alert");
 
-    await act(async () => succeed({ ...unknownTransfer, state: "COMPLETED" }));
+    await act(async () =>
+      outcome === "succeeds"
+        ? succeed({ ...unknownTransfer, state: "COMPLETED" })
+        : fail(new Error("No answer from the server")),
+    );
 
-    expect(await screen.findByText("Transfer tx-delayed resolved (COMPLETED)")).toBeInTheDocument();
+    expect((await screen.findByText(said)).closest("[aria-live]")).not.toBeNull();
     expect(screen.getByRole("alert")).toBe(error);
+    expect(error).toHaveTextContent("The newer request failed");
+  });
+
+  it("replaces the error of the last Resolve when the next one fails", async () => {
+    const { user, fail } = await resolveSlowly("workbench");
+    await act(async () => fail(new Error("The first Resolve failed")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The first Resolve failed");
+
+    api.resolveTransfer.mockRejectedValueOnce(new Error("The second Resolve failed"));
+    await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The second Resolve failed"));
+  });
+
+  describe("a Resolve answered with another transaction ID", () => {
+    /** Starts a Resolve of tx-delayed through the real client. The server answers for tx-newer. */
+    async function resolveWithWrongAnswer() {
+      let answer!: () => void;
+      const body = JSON.stringify({ ...unknownTransfer, transactionId: "tx-newer", state: "COMPLETED" });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => new Promise((resolve) => { answer = () => resolve(new Response(body)); })),
+      );
+      const { createFinSimApi } = await vi.importActual<typeof import("@/api/client")>("@/api/client");
+      const user = userEvent.setup();
+      api.resolveTransfer.mockImplementation(createFinSimApi("live", "").resolveTransfer);
+      window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=sandbox&tx=tx-delayed");
+      renderWithProviders(<App />);
+      await user.click(await screen.findByRole("button", { name: "Resolve Transfer" }));
+      await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      return { user, answer };
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("is an error and keeps the selected payment", async () => {
+      const { answer } = await resolveWithWrongAnswer();
+
+      await act(async () => answer());
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("INVALID_RESPONSE");
+      expect(shownPayment()).toBe("tx-delayed");
+      expect(screen.getByRole("button", { name: "Resolve Transfer" })).toBeEnabled();
+      expect(screen.queryByText(/resolved \(COMPLETED\)/)).not.toBeInTheDocument();
+    });
+
+    it("does not say that the payment opened meanwhile is resolved", async () => {
+      const { user, answer } = await resolveWithWrongAnswer();
+      const send = screen.getByRole("button", { name: "Send Transfer" });
+      await waitFor(() => expect(send).toBeEnabled());
+      api.createTransfer.mockResolvedValueOnce({ ...unknownTransfer, transactionId: "tx-newer" });
+      await user.click(send);
+      await waitFor(() => expect(shownPayment()).toBe("tx-newer"));
+
+      await act(async () => answer());
+
+      expect(shownPayment()).toBe("tx-newer");
+      expect(await screen.findByRole("button", { name: "Resolve Transfer" })).toBeEnabled();
+      expect(screen.queryByText(/resolved \(COMPLETED\)/)).not.toBeInTheDocument();
+    });
   });
 
   it.each([
