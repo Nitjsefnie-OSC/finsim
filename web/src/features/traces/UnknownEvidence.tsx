@@ -5,6 +5,7 @@ import {
   type Explanation,
   explainResolution,
   explainUnknown,
+  isCreditUnsent,
   readEvidence,
   type TransferEvidence,
 } from "@/features/traces/legEvidence";
@@ -29,7 +30,10 @@ function Legs({ transfer, evidence }: { transfer: TransferResponse; evidence: Tr
   const source = transfer.from.institutionId;
   const legs = [
     { name: "Debit", text: describeLeg(evidence.debit, source) },
-    { name: "Credit", text: describeLeg(evidence.credit, transfer.to.institutionId) },
+    {
+      name: "Credit",
+      text: isCreditUnsent(transfer, evidence) ? "Not sent" : describeLeg(evidence.credit, transfer.to.institutionId),
+    },
     ...(evidence.reversal ? [{ name: "Refund", text: describeLeg(evidence.reversal, source) }] : []),
   ];
   return (

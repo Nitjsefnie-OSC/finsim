@@ -45,7 +45,7 @@ function replyOf(event: TraceEventDto, query: boolean): LegReply {
   return REPLIES.find((reply) => reply === status) ?? "SILENT";
 }
 
-/** What the banks have said about each leg of a transfer, from its trace. A leg that was never sent is absent. */
+/** What the banks have said about each leg of a transfer, from its trace. A leg without a call in the trace is absent. */
 export function readEvidence(transactionId: string, events: TraceEventDto[]): TransferEvidence {
   const evidence: TransferEvidence = {};
   let unknown = false;
@@ -86,6 +86,13 @@ export function explainUnknown(transfer: TransferResponse, evidence: TransferEvi
   const destination = transfer.to.institutionId;
   const { debit, credit, reversal } = evidence;
 
+  if (transfer.needsManualReview && transfer.pendingAction !== "REVERSE_DEBIT") {
+    return {
+      summary: "This transfer needs a manual review.",
+      detail: "The answers of the participants do not settle it. Keep the transaction ID and the trace.",
+      anchor: "decision-table",
+    };
+  }
   if (transfer.needsManualReview) {
     return {
       summary: "Recipient refused the credit, and the sender's bank refused the refund.",
@@ -103,7 +110,9 @@ export function explainUnknown(transfer: TransferResponse, evidence: TransferEvi
       anchor: "reversals",
     };
   }
-  if (transfer.pendingAction === "RETRY_CREDIT" || debit?.known === "COMPLETED") {
+  // The pending actions of a cash withdrawal have rules of their own, which these are not.
+  const isCreditDue = transfer.pendingAction === "RETRY_CREDIT" || transfer.pendingAction === "NONE";
+  if (isCreditDue && debit?.known === "COMPLETED") {
     if (credit?.known === "ACCEPTED") {
       return {
         summary: "Sender debited. The recipient's bank is still processing the credit.",
@@ -149,7 +158,7 @@ export function explainResolution(transfer: TransferResponse, evidence: Transfer
           anchor: "missing-credit",
         }
       : {
-          summary: `${destination} already had the credit. Only its reply was lost.`,
+          summary: `${destination} confirmed the credit when it was asked again.`,
           detail: `${source} confirmed the debit. Nothing was sent again.`,
           anchor: "confirmed-credit",
         };
@@ -164,7 +173,7 @@ export function explainResolution(transfer: TransferResponse, evidence: Transfer
   }
   if (debit?.known === "REJECTED") {
     return {
-      summary: `${source} refused the debit${because(debit)}. Only its reply was lost.`,
+      summary: `${source} answered that it had refused the debit${because(debit)}.`,
       detail: "Nothing was applied, and the credit was not sent.",
       anchor: "rejected-debit",
     };
@@ -179,9 +188,14 @@ export function explainResolution(transfer: TransferResponse, evidence: Transfer
   return null;
 }
 
-/** One line for a leg: what is known, then the last call when that one had no answer. */
+/** Whether the credit was certainly not sent: FinSim sends it only after a confirmed debit. */
+export function isCreditUnsent(transfer: TransferResponse, { debit, credit }: TransferEvidence): boolean {
+  return !credit && transfer.pendingAction === "NONE" && debit !== undefined && debit.known !== "COMPLETED";
+}
+
+/** One line for a leg with a call in the trace: what is known, then the last call when that one had no answer. */
 export function describeLeg(leg: LegEvidence | undefined, bank: string): string {
-  if (!leg) return "Not sent";
+  if (!leg) return "No call in the trace";
   const known = {
     COMPLETED: `Confirmed by ${bank}`,
     ACCEPTED: `${bank} is still processing it`,

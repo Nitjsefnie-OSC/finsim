@@ -84,7 +84,7 @@ describe("the shared recovery cases", () => {
     credit_response_lost_after_processing: {
       before: CREDIT_MISSING,
       legs: { Debit: "Confirmed by bank-a", Credit: "Not known: no usable answer from bank-b" },
-      after: "bank-b already had the credit. Only its reply was lost.",
+      after: "bank-b confirmed the credit when it was asked again.",
       balances: "Balances now: bank-a:ACC-1 USD 900.00, bank-b:ACC-2 USD 600.00",
       row: "#confirmed-credit",
     },
@@ -248,6 +248,49 @@ describe("a trace of the Live API", () => {
     expect(query(null)).toBe("bank-b has no record of it");
     expect(query({ error: "Connection refused" })).toBe("Not known: no usable answer from bank-b");
     expect(query({ status: "ACCEPTED" })).toBe("bank-b is still processing it");
+  });
+
+  it("does not say that a leg was not sent, or that the sender was debited, when the trace is empty", () => {
+    for (const pendingAction of ["NONE", "RETRY_CREDIT"] as const) {
+      const empty = panel({ ...transfer, pendingAction }, []);
+      expect(empty?.legs).toEqual({ Debit: "No call in the trace", Credit: "No call in the trace" });
+      expect(empty?.text).toContain("It is not known how far this transfer got.");
+    }
+    // A debit that is confirmed comes before a credit, which the trace can lack.
+    const debited = panel(transfer, [lostCredit[0], toUnknown]);
+    expect(debited?.legs).toEqual({ Debit: "Confirmed by bank-a", Credit: "No call in the trace" });
+    expect(debited?.text).toContain(CREDIT_MISSING);
+  });
+
+  it.each([
+    ["QUERY_DISPENSE", true, "This transfer needs a manual review."],
+    ["COMPENSATE_UNFULFILLED", true, "This transfer needs a manual review."],
+    ["QUERY_DISPENSE", false, "It is not known how far this transfer got."],
+    ["COMPENSATE_UNFULFILLED", false, "It is not known how far this transfer got."],
+  ] as const)("tells no transfer rule for a cash withdrawal (%s, manual review: %s)", (pendingAction, needsManualReview, summary) => {
+    const atm = panel({ ...transfer, pendingAction, needsManualReview }, [lostCredit[0], toUnknown]);
+    expect(atm?.text).toContain(summary);
+    expect(atm?.text).not.toMatch(/refused|refund|Recipient|credit was not sent/);
+  });
+
+  it("tells a confirmed outcome without a reason for the first missing one", () => {
+    const resolved: TraceEventDto = { at, kind: "STATE_CHANGE", fromState: "UNKNOWN", toState: "COMPLETED" };
+    const accepted = panel({ ...transfer, state: "COMPLETED", pendingAction: "NONE" }, [
+      lostCredit[0],
+      call("bank-b", sent("CREDIT"), { status: "ACCEPTED" }),
+      toUnknown,
+      call("bank-b", { leg: "CREDIT" }, { status: "COMPLETED" }),
+      resolved,
+    ]);
+    expect(accepted?.text).toContain("bank-b confirmed the credit when it was asked again.");
+    const refused = panel({ ...transfer, state: "REJECTED", pendingAction: "NONE" }, [
+      call("bank-a", sent("DEBIT"), { status: "TIMED_OUT" }),
+      toUnknown,
+      call("bank-a", { leg: "DEBIT" }, { status: "REJECTED", reasonCode: "AM04" }),
+      { ...resolved, toState: "REJECTED" },
+    ]);
+    expect(refused?.text).toContain("bank-a answered that it had refused the debit (AM04).");
+    for (const said of [accepted, refused]) expect(said?.text).not.toMatch(/reply|lost/);
   });
 
   it("tells a credit sent again, without the balances that the API does not give", () => {
