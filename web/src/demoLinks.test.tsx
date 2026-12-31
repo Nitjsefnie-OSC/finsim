@@ -117,6 +117,35 @@ describe("links to Demo payments (#317)", () => {
     expect(screen.queryByRole("status", { name: "Payment not available" })).not.toBeInTheDocument();
   });
 
+  it("never shows the trace of an old payment for a new one with the same ID", async () => {
+    const sendUnknown = async (target: string, stage: "DEBIT" | "CREDIT", amount: string) => {
+      demoEngine.addFault({ target, type: "TIMEOUT", stage, behavior: "BEFORE_PROCESSING", times: 1 });
+      await send(amount, `${stage}-lost`);
+      expect(demoEngine.getTransfer("tx-00001").state).toBe("UNKNOWN");
+    };
+    // Only the first payment gets as far as the credit.
+    await sendUnknown("bank-b", "CREDIT", "50.00");
+    await openFromTraces("tx-00001");
+    await wait(500);
+    expect(screen.getAllByText(/CREDIT_LEG/)).not.toHaveLength(0);
+
+    await reset();
+    await sendUnknown("bank-a", "DEBIT", "25.00");
+    fireEvent.click(screen.getAllByRole("button", { name: "Workbench" })[0]);
+    await wait(1_000);
+    fireEvent.click(screen.getAllByRole("button", { name: "Traces" })[0]);
+    await wait(1_000);
+    fireEvent.click(screen.getByRole("button", { name: /tx-00001/ }));
+    let wasLoading = false;
+    for (let ms = 0; ms < 500; ms += 10) {
+      await wait(10);
+      expect(screen.queryByText(/CREDIT_LEG/)).not.toBeInTheDocument();
+      wasLoading ||= screen.queryByText("Loading trace…") !== null;
+    }
+    expect(wasLoading).toBe(true);
+    expect(screen.getAllByText(/DEBIT_LEG/)).not.toHaveLength(0);
+  });
+
   it("does not fall back to the ID when a link names no session", async () => {
     await send("50.00", "old-payment");
     await goTo("?tab=traces&mode=demo&network=sandbox&tx=tx-00001");
