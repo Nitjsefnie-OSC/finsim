@@ -8,14 +8,17 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  type ReactFlowInstance,
   useNodesState,
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
-import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
 import type { DemoAccountView } from "@/mocks/demoEngine";
+import { BankSearch } from "@/features/workbench/BankSearch";
 import {
   computeParticipantVisualState,
   describeTopology,
@@ -25,6 +28,7 @@ import {
 import { InstitutionStatusBadge } from "@/components/shared/StateBadge";
 import { cn, formatMoney } from "@/lib/utils";
 import { useReducedMotion } from "@/lib/useReducedMotion";
+import { useSharedValue } from "@/lib/useSharedValue";
 
 interface BankNodeData {
   institution: Institution;
@@ -47,7 +51,10 @@ function SideHandles({ idPrefix = "" }: { idPrefix?: string }) {
   ]);
 }
 
-function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
+// React Flow renders a node again when it was measured, moved or selected; the box shows its data only.
+const BankNode = memo(BankBox, (last, next) => last.data === next.data);
+
+function BankBox({ data }: NodeProps<Node<BankNodeData>>) {
   const {
     institution,
     faults,
@@ -66,8 +73,13 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
 
   return (
     <div
+      // The search moves the focus here, one Tab before the button.
+      role="group"
+      aria-label={`${institution.id}, ${institution.name}`}
+      tabIndex={-1}
+      data-institution-id={institution.id}
       className={cn(
-        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
+        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm outline-offset-4 outline-signal-500 transition focus:outline focus:outline-2 motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
         hasFault
           ? "border-rose-500 shadow-rose-500/10 ring-1 ring-rose-500"
           : isSuspended
@@ -220,7 +232,12 @@ interface TopologyCanvasProps {
   demoAccounts?: Record<string, DemoAccountView>;
 }
 
-export function TopologyCanvas({
+const NO_ACCOUNTS: BankNodeData["accounts"] = [];
+
+// Up to here the boxes of all banks are in view, or nearly.
+const SEARCH_ABOVE_BANKS = 10;
+
+export const TopologyCanvas = memo(function TopologyCanvas({
   participants,
   faults,
   activeTransfer,
@@ -253,12 +270,22 @@ export function TopologyCanvas({
   const isStacked = size.width > 0 && size.width < STACKED_BELOW_PX;
   const viewportChosen = useRef(false);
 
-  const { nodes: computedNodes, edges } = useMemo(() => {
+  const graph = useMemo(() => {
     const faultsByTarget = new Map<string, FaultRuleDto[]>();
     for (const f of faults) {
       const list = faultsByTarget.get(f.target) ?? [];
       list.push(f);
       faultsByTarget.set(f.target, list);
+    }
+
+    // Demo accounts are keyed `<institution>:<account>`.
+    const accountsByBank = new Map<string, BankNodeData["accounts"]>();
+    for (const [key, account] of Object.entries(demoAccounts ?? {})) {
+      const colon = key.indexOf(":");
+      const bankId = key.slice(0, colon);
+      const list = accountsByBank.get(bankId) ?? [];
+      list.push({ acc: key.slice(colon + 1), account });
+      accountsByBank.set(bankId, list);
     }
 
     const total = participants.length;
@@ -283,17 +310,6 @@ export function TopologyCanvas({
       const instFaults = faultsByTarget.get(inst.id) ?? [];
       const hasFault = instFaults.length > 0;
 
-      // Extract accounts for this bank if provided
-      const accounts: BankNodeData["accounts"] = [];
-      if (demoAccounts) {
-        const prefix = `${inst.id}:`;
-        for (const [k, v] of Object.entries(demoAccounts)) {
-          if (k.startsWith(prefix)) {
-            accounts.push({ acc: k.slice(prefix.length), account: v });
-          }
-        }
-      }
-
       const { isSource, isDest, debitFailed, statusPills, edgeLabel, strokeColor } =
         computeParticipantVisualState(inst.id, activeTransfer, isDark);
 
@@ -306,7 +322,7 @@ export function TopologyCanvas({
           institution: inst,
           faults: instFaults,
           statusPills,
-          accounts,
+          accounts: accountsByBank.get(inst.id) ?? NO_ACCOUNTS,
           isSource,
           isDest,
           hasFault,
@@ -357,6 +373,7 @@ export function TopologyCanvas({
 
     return { nodes: builtNodes, edges: builtEdges };
   }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, isStacked, reducedMotion]);
+  const { nodes: computedNodes, edges } = useSharedValue(graph);
 
   // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
   // like the hub are never reset back to visibility:hidden and drop their edges (#463).
@@ -364,10 +381,11 @@ export function TopologyCanvas({
   useEffect(() => {
     setNodes((prev) => {
       const prevById = new Map(prev.map((node) => [node.id, node]));
-      return computedNodes.map((next) => {
-        const existing = prevById.get(next.id);
-        return existing?.measured ? { ...next, measured: existing.measured } : next;
+      const next = computedNodes.map((node) => {
+        const existing = prevById.get(node.id);
+        return existing?.measured ? { ...node, measured: existing.measured } : node;
       });
+      return replaceEqualDeep(prev, next);
     });
   }, [computedNodes, setNodes]);
 
@@ -378,58 +396,82 @@ export function TopologyCanvas({
     ? hasManyNodes ? "h-[640px]" : "h-[540px]"
     : hasManyNodes ? "h-[380px]" : "h-[285px]";
 
+  const flowRef = useRef<ReactFlowInstance | null>(null);
+  const showBank = (institutionId: string) => {
+    const box = Array.from(
+      containerRef.current?.querySelectorAll<HTMLElement>("[data-institution-id]") ?? [],
+    ).find((element) => element.dataset.institutionId === institutionId);
+    const node = flowRef.current?.getNode(bankNodeId(institutionId));
+    if (!box || !node) return;
+    viewportChosen.current = true;
+    void flowRef.current?.setCenter(
+      node.position.x + box.offsetWidth / 2,
+      node.position.y + box.offsetHeight / 2,
+      { zoom: 1, duration: reducedMotion ? 0 : 150 },
+    );
+    // Without preventScroll the browser would scroll the graph's frame to where the box was.
+    box.focus({ preventScroll: true });
+    containerRef.current?.scrollIntoView({ block: "nearest" });
+  };
+
   return (
-    <div
-      ref={containerRef}
-      className={cn(
-        "relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
-        height,
+    <>
+      {participants.length > SEARCH_ABOVE_BANKS && (
+        <BankSearch participants={participants} onFind={showBank} />
       )}
-    >
-      <p id={descriptionId} className="sr-only">
-        {describeTopology(participants, activeTransfer)}
-      </p>
-      <ReactFlow
-        aria-label="Network graph"
-        aria-describedby={descriptionId}
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        nodeTypes={nodeTypes}
-        colorMode={isDark ? "dark" : "light"}
-        fitView
-        fitViewOptions={{ padding: 0.18 }}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        // Nothing happens on a box or a line; the buttons in the boxes are tab stops.
-        nodesFocusable={false}
-        edgesFocusable={false}
-        disableKeyboardA11y
-        panOnDrag={hasManyNodes}
-        zoomOnScroll={hasManyNodes}
-        onMove={(event) => {
-          // No event: a move of the program, not of the person.
-          if (event) viewportChosen.current = true;
-        }}
+      <div
+        ref={containerRef}
+        className={cn(
+          "relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
+          height,
+        )}
       >
-        <AutoFitView
-          layoutKey={layoutKey}
-          size={size}
-          reducedMotion={reducedMotion}
-          viewportChosen={viewportChosen}
-        />
-        <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
-        <Controls
-          showInteractive={false}
-          onZoomIn={() => { viewportChosen.current = true; }}
-          onZoomOut={() => { viewportChosen.current = true; }}
-          onFitView={() => { viewportChosen.current = false; }}
-        />
-      </ReactFlow>
-    </div>
+        <p id={descriptionId} className="sr-only">
+          {describeTopology(participants, activeTransfer)}
+        </p>
+        <ReactFlow
+          aria-label="Network graph"
+          aria-describedby={descriptionId}
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          nodeTypes={nodeTypes}
+          colorMode={isDark ? "dark" : "light"}
+          fitView
+          fitViewOptions={{ padding: 0.18 }}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={false}
+          // Nothing happens on a box or a line; the buttons in the boxes are tab stops.
+          nodesFocusable={false}
+          edgesFocusable={false}
+          disableKeyboardA11y
+          onInit={(flow) => { flowRef.current = flow; }}
+          panOnDrag={hasManyNodes}
+          zoomOnScroll={hasManyNodes}
+          onMove={(event) => {
+            // No event: a move of the program, not of the person.
+            if (event) viewportChosen.current = true;
+          }}
+        >
+          <AutoFitView
+            layoutKey={layoutKey}
+            size={size}
+            reducedMotion={reducedMotion}
+            viewportChosen={viewportChosen}
+          />
+          <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
+          <Controls
+            showInteractive={false}
+            onZoomIn={() => { viewportChosen.current = true; }}
+            onZoomOut={() => { viewportChosen.current = true; }}
+            onFitView={() => { viewportChosen.current = false; }}
+          />
+        </ReactFlow>
+      </div>
+    </>
   );
-}
+});
 
 interface ElementSize {
   width: number;

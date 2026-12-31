@@ -135,6 +135,37 @@ describe("TopologyCanvas", () => {
     expectBankBToBankAPayment([...participants].reverse());
   });
 
+  it("keeps all IDs and edge roles of 250 banks", () => {
+    const directory = Array.from({ length: 250 }, (_, index) => ({
+      ...participants[0],
+      id: `bank-${index}`,
+    }));
+    renderWithProviders(
+      <TopologyCanvas
+        participants={directory}
+        faults={[]}
+        activeTransfer={{
+          ...selfTransfer,
+          from: { institutionId: "bank-200", accountReference: "ACC-1" },
+          to: { institutionId: "bank-7", accountReference: "ACC-2" },
+        }}
+        onQuickToggleTimeout={vi.fn()}
+      />,
+    );
+
+    const nodes = screen.getAllByTestId("node").map((node) => node.dataset.id);
+    expect(nodes).toEqual(["hub", ...directory.map(({ id }) => `bank:${id}`)]);
+    const edges = screen
+      .getAllByTestId(/^e-/)
+      .map(({ dataset, textContent }) => [dataset.source, dataset.target, textContent]);
+    expect(edges).toEqual(
+      directory.map(({ id }) => {
+        if (id === "bank-7") return ["hub", "bank:bank-7", "CREDIT"];
+        return [`bank:${id}`, "hub", id === "bank-200" ? "DEBIT" : ""];
+      }),
+    );
+  });
+
   it("shows both DEBIT and CREDIT badges for a same institution transfer", () => {
     renderWithProviders(
       <TopologyCanvas
