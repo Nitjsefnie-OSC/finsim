@@ -167,7 +167,7 @@ const INTERFACES = [
   ["Snapshots and restore", "Reset only", "Guarded", "—", "Planned", 210],
   ["Journal inspection", "—", "Planned", "—", "Planned", 172],
   ["Participant balances", "Yes", "Planned", "—", "Demo only", 211],
-  ["Card holds and capture", "—", "Yes", "—", "Planned", 213],
+  ["Card holds and capture", "Yes", "Yes", "—", "Cards tab", `${REPO_BLOB}/docs/architecture/authorizations.md#follow-a-hold-in-the-cockpit`],
   ["ATM withdrawals", "—", "Yes", "—", "Planned", 179],
   ["Network administration", "Yes", "Guarded", "Local", "Network tab", "/quickstart#demo"],
   ["Transfer history", "Yes", "Yes", "Local", "Traces tab", `${REPO_BLOB}/docs/quickstart.md#listing-transfer-history`],
@@ -193,7 +193,6 @@ const PLANNED_M2 = [
   { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
   { label: "Interactive Cockpit ledger & balance inspector (core ledger shipped in #258; Live view depends on #171 and #172)", href: `${REPO_ISSUES}/211`, refText: "#211" },
-  { label: "Interactive Card Authorization, Partial Capture, Void & Expiry visualizer in Cockpit (unblocked by #296)", href: `${REPO_ISSUES}/213`, refText: "#213" },
   { label: "Hosted-demo transfer rate limits and prod DB cleanup (#177 follow-up)", href: `${REPO_ISSUES}/281`, refText: "#281" },
 ];
 
