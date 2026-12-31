@@ -25,6 +25,7 @@ import type {
   NetworkDirectory,
   TransferResponse,
 } from "@/api/types";
+import type { SimulationRun } from "@/api/useSimulationRun";
 import {
   MutationAlert,
   mutationError,
@@ -117,6 +118,8 @@ interface WorkbenchViewProps {
   onLeftResolveError?: (transactionId: string, error: unknown) => void;
   onOpenLiveAuth?: () => void;
   scopeEpoch?: number;
+  /** The active run of a Live simulation. */
+  run?: SimulationRun;
   /** Whether the lesson about a lost reply is open. Demo Mode only. */
   lesson?: boolean;
   onCloseLesson?: () => void;
@@ -132,6 +135,7 @@ export function WorkbenchView({
   onLeftResolveError,
   onOpenLiveAuth,
   scopeEpoch = 0,
+  run,
   lesson = false,
   onCloseLesson,
   onRestartDemo,
@@ -421,7 +425,7 @@ export function WorkbenchView({
       if (mode !== "demo") {
         return Promise.reject(
           new Error(
-            "Replay is disabled in Live mode because an external simulation reset cannot be detected client-side.",
+            "Replay is disabled in Live mode because the server cannot check the expected run: a reset just before the request would make it a new payment.",
           ),
         );
       }
@@ -1128,7 +1132,7 @@ export function WorkbenchView({
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
               title={
                 mode !== "demo"
-                  ? "Replay is disabled in Live mode where run continuity cannot be guaranteed across external resets"
+                  ? "Replay is disabled in Live mode: after a reset by another client it would send a new payment"
                   : lastSubmitted
                     ? `Re-submit original request (${lastSubmitted.idempotencyKey}${lastSubmitted.transactionId ? `, ${lastSubmitted.transactionId}` : ""})`
                     : "Send a transfer first to replay its original request"
@@ -1186,6 +1190,7 @@ export function WorkbenchView({
           traceQuery={traceQuery}
           onResolve={(id) => resolveMutation.mutate({ id })}
           resolving={resolving}
+          run={run}
         />
       ) : (
         <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-800">

@@ -1,4 +1,4 @@
-import { bindDemoChange, DemoApiError, demoEngine } from "@/mocks/demoEngine";
+import { bindDemoChange, DemoApiError, demoEngine, getDemoSession } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
 import {
   authorizationShape,
@@ -11,6 +11,7 @@ import {
   listOf,
   networkShape,
   type ResponseShape,
+  simulationStatusShape,
   traceShape,
   transferOf,
   transferPageShape,
@@ -32,6 +33,7 @@ import type {
   Network,
   NetworkDirectory,
   RegisterInstitutionRequest,
+  SimulationStatus,
   TraceResponse,
   TransferResponse,
   TransferPage,
@@ -41,8 +43,8 @@ import type {
 
 export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
 export const OPERATOR_TOKEN_STORAGE_KEY = "finsim.operatorToken";
-/** A health check without an answer fails after this time; the state shown would be the last one until then. */
-const HEALTH_TIMEOUT_MS = 10_000;
+/** A health or status check without an answer fails after this time; the state shown would be the last one until then. */
+const CHECK_TIMEOUT_MS = 10_000;
 
 export interface CreateTransferResult {
   transfer: TransferResponse;
@@ -299,7 +301,7 @@ export function createFinSimApi(
         res = await fetch(apiUrl("/actuator/health"), {
           method: "GET",
           headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+          signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
         });
         text = await res.text();
       } catch {
@@ -322,6 +324,14 @@ export function createFinSimApi(
           ? body.message
           : `The health check of ${server} answered HTTP ${res.status}.`,
       );
+    },
+
+    getSimulationStatus(): Promise<SimulationStatus> {
+      return isDemo
+        ? wrapDemo(() => ({ activeRunId: getDemoSession(), lifecycleStatus: "ACTIVE", draining: false }))
+        : requestJson<SimulationStatus>("/api/v1/simulations/status", simulationStatusShape, {
+            signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+          });
     },
 
     listInstitutions(): Promise<Institution[]> {

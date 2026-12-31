@@ -22,9 +22,15 @@ const QUICK_JUMPS: { label: string; advanceBy: string }[] = [
 interface VirtualClockWidgetProps {
   mode: ConnectionMode;
   apiBaseUrl: string;
+  /** Whether the mode, the server and its run are still those of the render that gave it. */
+  isCurrentScope?: () => boolean;
 }
 
-export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: VirtualClockWidgetProps) {
+export function VirtualClockWidget({
+  mode: propMode,
+  apiBaseUrl: propBaseUrl,
+  isCurrentScope = () => true,
+}: VirtualClockWidgetProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode, propBaseUrl);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -76,10 +82,12 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
 
   const advanceMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ isCurrentScope }),
     mutationFn: (req: AdvanceClockRequest) => api.advanceClock(req),
-    onSuccess: (res) => {
-      setErrorMsg(null);
+    onSuccess: (res, _req, context) => {
       queryClient.invalidateQueries();
+      if (!context?.isCurrentScope()) return;
+      setErrorMsg(null);
       const suffix =
         res.drainedEvents > 0
           ? ` (${res.drainedEvents} scheduled event${res.drainedEvents === 1 ? "" : "s"} drained)`
@@ -89,7 +97,8 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
         "info",
       );
     },
-    onError: (err) => {
+    onError: (err, _req, context) => {
+      if (!context?.isCurrentScope()) return;
       if (err instanceof ApiClientError) {
         if (err.status === 403 || err.code === "SIMULATION_CONTROL_DISABLED") {
           setGuardLockedOverride(true);

@@ -23,6 +23,7 @@ import type {
   TransferResponse,
   TransferState,
 } from "@/api/types";
+import { isOfAnotherRun, type SimulationRun } from "@/api/useSimulationRun";
 import { formatElapsed, formatVirtualTimestampCompact } from "@/components/clock/virtualClockUtils";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
@@ -165,6 +166,8 @@ interface TraceWaterfallProps {
   traceQuery: TraceQuery;
   onResolve?: (transactionId: string) => void;
   resolving?: boolean;
+  /** The active run of a Live simulation. */
+  run?: SimulationRun;
 }
 
 export function TraceWaterfall({
@@ -173,6 +176,7 @@ export function TraceWaterfall({
   traceQuery,
   onResolve,
   resolving,
+  run,
 }: TraceWaterfallProps) {
   const { mode, apiBaseUrl } = useFinSimApi(propMode);
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set());
@@ -192,6 +196,10 @@ export function TraceWaterfall({
       }
     };
   }, []);
+
+  const isHistory = isOfAnotherRun(run, transfer);
+  const resolveHold =
+    run && run.id === undefined ? run.unconfirmed : isHistory ? "This payment belongs to another run." : undefined;
 
   // The Demo engine adds simulated latencies to the wall clock.
   const simulated = mode === "demo";
@@ -297,6 +305,18 @@ export function TraceWaterfall({
 
   return (
     <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      {isHistory && (
+        <div
+          role="status"
+          aria-label="Payment of another simulation run"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+        >
+          This payment belongs to run <span className="font-mono">{transfer.simulationRunId}</span>. Run{" "}
+          <span className="font-mono">{run?.id}</span> is active now, so the payment is history and cannot be
+          resolved here.
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
         <div className="space-y-1">
@@ -309,6 +329,16 @@ export function TraceWaterfall({
               <span className="rounded bg-rose-500/10 px-2 py-0.5 font-mono text-xs text-rose-800 dark:text-rose-300">
                 {transfer.reasonCode}
                 {transfer.emittedBy ? ` (${transfer.emittedBy})` : ""}
+              </span>
+            )}
+            {run && (
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                Run{" "}
+                {transfer.simulationRunId ? (
+                  <span className="font-mono">{transfer.simulationRunId}</span>
+                ) : (
+                  "not known"
+                )}
               </span>
             )}
             {mode === "demo" && (
@@ -386,6 +416,7 @@ export function TraceWaterfall({
         events={trace?.events}
         onResolve={onResolve}
         resolving={resolving}
+        resolveHold={resolveHold}
       />
 
       {/* Trace Timeline Waterfall */}
