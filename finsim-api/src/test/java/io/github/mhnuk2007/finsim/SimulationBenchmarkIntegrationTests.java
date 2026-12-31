@@ -6,10 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleState;
 import io.github.mhnuk2007.finsim.sim.SnapshotParticipant;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
 import io.github.mhnuk2007.finsim.simulation.SimulationControlGuard;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationSnapshotSummary;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationStatusResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationTransitionResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.SimulationProperties;
@@ -108,7 +110,9 @@ class SimulationBenchmarkIntegrationTests {
   }
 
   private void assertStandardSandbox() {
-    assertThat(ledgerService.listAccountBalances(lifecycle.status().activeRunId()))
+    SimulationStatusResponse status = lifecycle.status();
+    assertThat(status.lifecycleStatus()).isEqualTo(SimulationLifecycleState.ACTIVE);
+    assertThat(ledgerService.listAccountBalances(status.activeRunId()))
         .extracting(
             view ->
                 "%s:%s %s %s"
