@@ -11,8 +11,6 @@ import io.github.mhnuk2007.finsim.faults.internal.FaultRuleEntity;
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleRepository;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultType;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,14 +28,18 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import java.util.function.ToLongFunction;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactoryBean;
+import org.springframework.data.repository.query.Param;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Opt-in #327 profile. Uses the disposable #324 database and never installs a production bean. */
+/** Opt-in #327 and #566 profile. Uses the disposable #324 database, installs no production bean. */
 public final class FaultLoad {
   private static final int WORKERS = 4;
   private static final int WARMUP = 32;
@@ -45,14 +47,18 @@ public final class FaultLoad {
   private static final Comparator<FaultRuleEntity> ORDER =
       Comparator.comparingLong(FaultRuleEntity::getRegistrationOrder)
           .thenComparing(FaultRuleEntity::getId);
-  private static final String ACTIVE =
-      "select f from FaultRuleEntity f where upper(f.targetInstitution) = upper(:target) "
-          + "and (f.remainingCount is null or f.remainingCount > 0) order by f.registrationOrder, f.id";
 
   enum Pathway {
     DEFENSIVE,
     QUERY_ONLY,
-    ACTIVE_SQL
+    ACTIVE_ONLY
+  }
+
+  /** The query before #566, behind the same kind of proxy as the present one. */
+  interface EveryRule extends JpaRepository<FaultRuleEntity, String> {
+    @Query(
+        "select f from FaultRuleEntity f where upper(f.targetInstitution) = upper(:target) order by f.registrationOrder, f.id")
+    List<FaultRuleEntity> findByTarget(@Param("target") String target);
   }
 
   enum History {
@@ -76,7 +82,7 @@ public final class FaultLoad {
   private final JdbcTemplate jdbc;
   private final FaultService service;
   private final FaultRuleRepository repository;
-  private final EntityManager em;
+  private final EveryRule everyRule;
   private final TransactionTemplate tx;
   private final FaultEvaluator evaluator = new FaultEvaluator();
 
@@ -84,10 +90,16 @@ public final class FaultLoad {
     jdbc = app.getBean(JdbcTemplate.class);
     service = app.getBean(FaultService.class);
     repository = app.getBean(FaultRuleRepository.class);
-    em =
-        SharedEntityManagerCreator.createSharedEntityManager(
-            app.getBean(EntityManagerFactory.class));
+    everyRule = everyRule(app.getAutowireCapableBeanFactory());
     tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
+  }
+
+  // Wired like the production repositories. As a bean it would turn their auto-configuration off.
+  private static EveryRule everyRule(AutowireCapableBeanFactory beans) {
+    var factory = new JpaRepositoryFactoryBean<EveryRule, FaultRuleEntity, String>(EveryRule.class);
+    beans.autowireBean(factory);
+    beans.initializeBean(factory, "everyRule");
+    return factory.getObject();
   }
 
   public static void main(String[] args) throws Exception {
@@ -254,7 +266,7 @@ public final class FaultLoad {
               for (int i = worker; i < n; i += WORKERS) batch.add(call(path, bank));
               return batch;
             });
-    int expected = path == Pathway.ACTIVE_SQL ? f.active() : f.size;
+    int expected = path == Pathway.ACTIVE_ONLY ? f.active() : f.size;
     assertThat(calls).hasSize(n).allMatch(c -> c.rows == expected);
     if (f.active() == 0 || f.history == History.NO_MATCH) {
       assertThat(calls).allMatch(c -> c.winner == null);
@@ -273,13 +285,11 @@ public final class FaultLoad {
         tx.execute(
             status -> {
               var rows =
-                  path == Pathway.ACTIVE_SQL
-                      ? em.createQuery(ACTIVE, FaultRuleEntity.class)
-                          .setParameter("target", bank)
-                          .getResultList()
-                      : repository.findByTargetInstitutionIgnoreCase(bank);
+                  path == Pathway.ACTIVE_ONLY
+                      ? repository.findActiveByTargetInstitutionIgnoreCase(bank)
+                      : everyRule.findByTarget(bank);
               var candidates = rows.stream().filter(FaultRuleEntity::isActive);
-              if (path == Pathway.DEFENSIVE) candidates = candidates.sorted(ORDER);
+              if (path != Pathway.QUERY_ONLY) candidates = candidates.sorted(ORDER);
               var rules = candidates.map(FaultRuleEntity::toDomain).toList();
               if (rules.isEmpty()) return new Call(rows.size(), null, 0, 0, 0, 0);
 
@@ -401,7 +411,7 @@ public final class FaultLoad {
     // Restore assigns distinct positions. Force ties separately with reverse-ID insertion.
     service.replaceRules(rules);
     jdbc.update("update fault_rules set registration_order = 0");
-    assertThat(repository.findByTargetInstitutionIgnoreCase("BANK-0"))
+    assertThat(repository.findActiveByTargetInstitutionIgnoreCase("BANK-0"))
         .extracting(FaultRuleEntity::getId)
         .containsExactly("a", "b", "z");
     for (var path : Pathway.values()) {

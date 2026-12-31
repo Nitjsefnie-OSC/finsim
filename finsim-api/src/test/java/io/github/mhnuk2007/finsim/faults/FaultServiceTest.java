@@ -56,7 +56,7 @@ class FaultServiceTest {
         new FaultRuleEntity("a", "bank-b", FaultType.DELAY, 1, 1.0, 1, null, NOW);
     FaultRuleEntity last =
         new FaultRuleEntity("z", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b"))
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b"))
         .thenReturn(List.of(last, first))
         .thenReturn(List.of(first, last));
     when(repository.decrementRemainingCountIfPositive(any(), any())).thenReturn(1);
@@ -74,7 +74,7 @@ class FaultServiceTest {
   void evaluateOutboundCallRetriesOnAtomicDecrementContention() {
     FaultRuleEntity rule =
         new FaultRuleEntity("f-1", "bank-b", FaultType.TIMEOUT, null, 1.0, 2, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
     when(repository.decrementRemainingCountIfPositive(eq("f-1"), any())).thenReturn(0, 1);
 
     FaultDecision decision = faultService.evaluateOutboundCall("bank-b");
@@ -90,7 +90,7 @@ class FaultServiceTest {
   void evaluateOutboundCallRetriesOnOptimisticLockingFailure() {
     FaultRuleEntity rule =
         new FaultRuleEntity("f-2", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
     when(repository.decrementRemainingCountIfPositive(eq("f-2"), any()))
         .thenThrow(new OptimisticLockingFailureException("Concurrent update"))
         .thenReturn(1);
@@ -108,7 +108,7 @@ class FaultServiceTest {
   void closingGivesBackEachUnconfirmedUseOnce() {
     FaultRuleEntity rule =
         new FaultRuleEntity("f-4", "bank-b", FaultType.TIMEOUT, null, 1.0, 3, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
     when(repository.decrementRemainingCountIfPositive(eq("f-4"), any())).thenReturn(1);
 
     var uses = faultService.trackUses();
@@ -129,8 +129,8 @@ class FaultServiceTest {
         new FaultRuleEntity("f-5", "bank-a", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
     FaultRuleEntity second =
         new FaultRuleEntity("f-6", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-a")).thenReturn(List.of(first));
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(second));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-a")).thenReturn(List.of(first));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(second));
     when(repository.decrementRemainingCountIfPositive(any(), any())).thenReturn(1);
     when(repository.incrementRemainingCount(eq("f-5"), any(), any()))
         .thenThrow(new DataAccessResourceFailureException("connection lost"));
@@ -166,7 +166,7 @@ class FaultServiceTest {
   void evaluateOutboundCallReturnsNoneWhenRetriesExhausted() {
     FaultRuleEntity rule =
         new FaultRuleEntity("f-3", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(rule));
     when(repository.decrementRemainingCountIfPositive(eq("f-3"), any())).thenReturn(0);
 
     FaultDecision decision = faultService.evaluateOutboundCall("bank-b");
@@ -208,7 +208,8 @@ class FaultServiceTest {
             "CREDIT",
             FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING,
             NOW);
-    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(stagedRule));
+    when(repository.findActiveByTargetInstitutionIgnoreCase("bank-b"))
+        .thenReturn(List.of(stagedRule));
     when(repository.decrementRemainingCountIfPositive(eq("f-staged"), any())).thenReturn(1);
 
     assertThat(faultService.evaluateOutboundCall("bank-b", "debit_source").triggered()).isFalse();

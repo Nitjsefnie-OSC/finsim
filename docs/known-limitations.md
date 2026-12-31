@@ -107,7 +107,7 @@ Five published local measurement studies are available:
 - [Simulation lifecycle benchmark](architecture/simulation-lifecycle.md) — snapshot capture, restore and reset.
 - [Payment load benchmark](architecture/payment-load.md) ([#324](https://github.com/mhnuk2007/finsim/issues/324)) — transfers, recovery and authorization capture using local in-process participant doubles (excludes external HTTP processing). The study also records statement and commit budgets for stage saves and trace writes ([#326](https://github.com/mhnuk2007/finsim/issues/326)).
 - [Capture pool study](architecture/capture-pool.md) ([#325](https://github.com/mhnuk2007/finsim/issues/325)) — database connection occupancy during authorization capture settlement (`V15`).
-- [Fault-rule contention profile](architecture/fault-load.md) ([#327](https://github.com/mhnuk2007/finsim/issues/327) / [#505](https://github.com/mhnuk2007/finsim/pull/505)) — active-rule queries, monitor contention and per-attempt retry cursor checks.
+- [Fault-rule contention profile](architecture/fault-load.md) ([#327](https://github.com/mhnuk2007/finsim/issues/327) / [#505](https://github.com/mhnuk2007/finsim/pull/505), [#566](https://github.com/mhnuk2007/finsim/issues/566)) — active-rule queries, monitor contention and per-attempt retry cursor checks.
 - [Large directories in the Cockpit](architecture/large-directories.md) ([#371](https://github.com/mhnuk2007/finsim/issues/371)) — the Workbench in a browser with 2 to 250 banks.
 
 Use a private stack for load tests. Review [deployment controls](../SECURITY.md) before enabling shared writes. Hosted rate limits and cleanup are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
