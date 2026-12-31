@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Search, RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -13,6 +13,7 @@ import {
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { PAGE_SIZE, useTransferHistory } from "@/features/traces/useTransferHistory";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
@@ -52,8 +53,8 @@ export function TracesView({
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [resolveErrorState, setResolveErrorState] = useState<MutationError | null>(null);
 
-  const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [mode, apiBaseUrl, networkId]);
+  const { query: historyQuery, transfers: history, offset, setOffset, restart, shifted } = useTransferHistory(mode, networkId);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const selectionRequest = useRef(0);
   const detailRefreshVersion = useRef(0);
   const resolveScope = useRef<ResolveScope | null>(null);
@@ -73,11 +74,6 @@ export function TracesView({
     setResolveErrorState(null);
     setDetailStale(false);
   }, [selectedId, mode, apiBaseUrl, networkId]);
-  const historyQuery = useQuery({
-    queryKey: ["transfers", mode, apiBaseUrl, networkId, offset],
-    queryFn: () => api.listTransfers({ networkId, limit: 25, offset }),
-  });
-  const history = historyQuery.data?.items ?? [];
   const selectTransfer = async (id: string) => {
     const request = ++selectionRequest.current;
     setLookupError(null);
@@ -158,6 +154,7 @@ export function TracesView({
             Transfers & Lookup
           </h2>
           <button
+            ref={refreshButton}
             type="button"
             onClick={() => {
               void historyQuery.refetch();
@@ -194,6 +191,27 @@ export function TracesView({
           <p className="font-mono text-xs text-rose-700 dark:text-rose-500">{lookupError}</p>
         )}
 
+        <div role="status">
+          {shifted && (
+            <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <p>
+                The list changed while you were paging. A transfer can be repeated or missing between
+                these pages.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  restart();
+                  refreshButton.current?.focus();
+                }}
+                className={historyButtonClass}
+              >
+                Start again from the newest
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {historyQuery.isLoading ? (
             <p role="status" className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
@@ -213,7 +231,9 @@ export function TracesView({
             </div>
           ) : history.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
-              No transfers recorded yet. Execute one in Workbench or look up a transactionId above.
+              {offset > 0
+                ? "No transfers on this page."
+                : "No transfers recorded yet. Execute one in Workbench or look up a transactionId above."}
             </p>
           ) : (
             history.map((tx) => (
@@ -250,7 +270,7 @@ export function TracesView({
           <button
             type="button"
             disabled={offset === 0}
-            onClick={() => setOffset(Math.max(0, offset - 25))}
+            onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             className={historyButtonClass}
           >
             Previous
@@ -258,8 +278,8 @@ export function TracesView({
           <span>{historyQuery.data?.total ?? 0} transfers</span>
           <button
             type="button"
-            disabled={!historyQuery.data || offset + 25 >= historyQuery.data.total}
-            onClick={() => setOffset(offset + 25)}
+            disabled={!historyQuery.data || offset + PAGE_SIZE >= historyQuery.data.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
             className={historyButtonClass}
           >
             Next

@@ -64,7 +64,99 @@ describe("TracesView", () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(tx));
     expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 25, offset: 0 });
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 25, offset: 25 }));
+    await waitFor(() => expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 26, offset: 24 }));
+  });
+
+  describe("paging through a list that changes", () => {
+    const CHANGED = /The list changed while you were paging/;
+    let ledger: Record<string, string[]>;
+
+    beforeEach(() => {
+      // Newest first. All have one creation time, so only their IDs order them.
+      const ids = (prefix: string) => Array.from({ length: 60 }, (_, index) => `${prefix}-${String(99 - index)}`);
+      ledger = { sandbox: ids("tx"), other: ids("other") };
+      api.listTransfers.mockImplementation(
+        async ({ networkId, limit, offset }: { networkId: string; limit: number; offset: number }) => ({
+          items: ledger[networkId].slice(offset, offset + limit).map((transactionId) => ({ ...tx, transactionId, networkId })),
+          total: ledger[networkId].length,
+          limit,
+          offset,
+        }),
+      );
+    });
+
+    const shown = () =>
+      screen.queryAllByRole("button", { name: /^(tx|other)-\d/ }).map((row) => /^\w+-\d+/.exec(row.textContent!)![0]);
+    const go = async (name: string, first: string) => {
+      await userEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(shown()[0]).toBe(first));
+    };
+
+    async function openHistory() {
+      function Harness() {
+        const [networkId, setNetworkId] = useState("sandbox");
+        return (
+          <>
+            <button type="button" onClick={() => setNetworkId("other")}>Other network</button>
+            <TracesView mode="live" networkId={networkId} selected={null} onSelect={vi.fn()} onUpdate={vi.fn()} />
+          </>
+        );
+      }
+      renderWithProviders(<Harness />);
+      await waitFor(() => expect(shown()[0]).toBe("tx-99"));
+    }
+
+    it("shows every transfer once when nothing changes", async () => {
+      await openHistory();
+      const seen = shown();
+      await go("Next", "tx-74");
+      seen.push(...shown());
+      await go("Next", "tx-49");
+      seen.push(...shown());
+      expect(seen).toEqual(ledger.sandbox);
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      await go("Previous", "tx-74");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
+
+    it("says that a new transfer moved the rows, and starts again from it", async () => {
+      await openHistory();
+      ledger.sandbox.unshift("tx-990");
+      await go("Next", "tx-75");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+      // The two pages after the change fit, but the walk still repeats a transfer.
+      await go("Next", "tx-50");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+
+      await go("Start again from the newest", "tx-990");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Refresh transfers" })).toHaveFocus();
+      await go("Next", "tx-75");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
+
+    it("says that a removed transfer moved the rows, also when the page is refreshed or empty", async () => {
+      await openHistory();
+      await go("Next", "tx-74");
+      ledger.sandbox.shift();
+      await go("Refresh transfers", "tx-73");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+
+      ledger.sandbox.length = 0;
+      await userEvent.click(screen.getByRole("button", { name: "Refresh transfers" }));
+      expect(await screen.findByText("No transfers on this page.")).toBeInTheDocument();
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+    });
+
+    it("starts a new walk in another network", async () => {
+      await openHistory();
+      ledger.sandbox.unshift("tx-990");
+      await go("Next", "tx-75");
+      await go("Other network", "other-99");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      await go("Next", "other-74");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
   });
 
   it("shows a trace fetch error and lookup not-found error", async () => {
