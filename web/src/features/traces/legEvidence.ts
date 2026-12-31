@@ -69,6 +69,36 @@ export function readEvidence(transactionId: string, events: TraceEventDto[]): Tr
   return evidence;
 }
 
+/**
+ * Whether the whole trace shows that the credit of a transfer was delivered again and applied once: the bank answered
+ * the first delivery as new, and each further one as a repeat. A call that does not fit the transfer disproves it.
+ */
+export function showsDuplicateDelivery(transfer: TransferResponse, events: TraceEventDto[]): boolean {
+  const { transactionId, to, money, reference } = transfer;
+  const deliveries: TraceEventDto[] = [];
+  for (const event of events) {
+    if (event.kind !== "OUTBOUND_CALL") continue;
+    const request = fields(event.request);
+    const call = legOf(request, transactionId);
+    if (call?.leg === "debit") continue;
+    if (call?.leg !== "credit" || event.target !== to.institutionId) return false;
+    if (replyOf(event, call.query) !== "COMPLETED") return false;
+    if (call.query) continue;
+    const sent = fields(request.money);
+    const isExpected =
+      request.accountReference === to.accountReference &&
+      request.reference === reference &&
+      sent.amount === money.amount &&
+      sent.currency === money.currency;
+    if (!isExpected) return false;
+    deliveries.push(event);
+  }
+  return (
+    deliveries.length > 1 &&
+    deliveries.every((event, index) => fields(event.response).idempotentReplay === (index > 0))
+  );
+}
+
 export interface Explanation {
   /** What is known and what is missing. */
   summary: string;
