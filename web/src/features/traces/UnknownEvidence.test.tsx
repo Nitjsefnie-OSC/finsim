@@ -15,7 +15,7 @@ import decisionTable from "../../../../site/src/app/docs/unknown-reconciliation/
 import sharedFixture from "../../../../contract/fixtures/adr0001-unknown-recovery-cases.json";
 import { TracesView } from "./TracesView";
 import { UnknownEvidence } from "./UnknownEvidence";
-import { RESOLVE_MUTATION } from "./useResolving";
+import { resolveMutationKey } from "./useResolving";
 
 const { api } = vi.hoisted(() => ({
   api: { getTrace: vi.fn(), listTransfers: vi.fn(), getTransfer: vi.fn(), resolveTransfer: vi.fn() },
@@ -337,7 +337,8 @@ describe("a trace of the Live API", () => {
     await user.click(screen.getByRole("button", { name: "Leave and come back" }));
 
     expect(screen.getByRole("button", { name: "Resolving..." })).toBeDisabled();
-    expect(queryClient.isMutating({ mutationKey: RESOLVE_MUTATION })).toBe(1);
+    const key = resolveMutationKey({ mode: "live", apiBaseUrl: "", networkId: "sandbox", scopeEpoch: 0 });
+    expect(queryClient.isMutating({ mutationKey: key })).toBe(1);
     await act(async () => finish(transfer));
     await waitFor(() => expect(screen.getByRole("button", { name: "Resolve Transfer" })).toBeEnabled());
     expect(api.resolveTransfer).toHaveBeenCalledOnce();

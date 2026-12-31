@@ -296,4 +296,106 @@ describe("App and Workbench scope integration", () => {
       expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
     },
   );
+
+  /** Opens the UNKNOWN payment tx-delayed and starts its Resolve, whose reply the test gives. */
+  async function resolveSlowly(tab: "workbench" | "traces") {
+    const user = userEvent.setup();
+    let succeed!: (tx: TransferResponse) => void;
+    let fail!: (error: Error) => void;
+    api.resolveTransfer.mockReturnValue(
+      new Promise<TransferResponse>((resolve, reject) => {
+        succeed = resolve;
+        fail = reject;
+      }),
+    );
+    window.history.replaceState({}, "", `/?tab=${tab}&mode=live&network=sandbox&tx=tx-delayed`);
+    const { queryClient } = renderWithProviders(<App />);
+    await user.click(await screen.findByRole("button", { name: "Resolve Transfer" }));
+    await waitFor(() => expect(api.resolveTransfer).toHaveBeenCalledWith("tx-delayed"));
+    return { user, queryClient, succeed, fail };
+  }
+
+  const shownPayment = () => new URLSearchParams(window.location.search).get("tx");
+
+  it.each(["succeeds", "fails"])("leaves a newer payment alone when a late Resolve %s", async (outcome) => {
+    const { user, queryClient, succeed, fail } = await resolveSlowly("workbench");
+    const send = screen.getByRole("button", { name: "Send Transfer" });
+    await waitFor(() => expect(send).toBeEnabled());
+    api.createTransfer.mockResolvedValueOnce({ ...unknownTransfer, transactionId: "tx-newer" });
+    await user.click(send);
+    await waitFor(() => expect(shownPayment()).toBe("tx-newer"));
+    api.createTransfer.mockRejectedValueOnce(new Error("The newer payment has an error"));
+    await user.click(screen.getByRole("button", { name: "Test 409 Conflict" }));
+    const error = await screen.findByRole("alert");
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    await act(async () =>
+      outcome === "succeeds"
+        ? succeed({ ...unknownTransfer, state: "COMPLETED" })
+        : fail(new Error("Resolve of tx-delayed failed")),
+    );
+
+    expect(shownPayment()).toBe("tx-newer");
+    expect(screen.getByRole("alert")).toBe(error);
+    expect(screen.queryByText(/tx-delayed (resolved|failed)/)).not.toBeInTheDocument();
+    if (outcome === "succeeds") {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["transfers"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trace", "live", "", "tx-delayed"] });
+    }
+  });
+
+  it("keeps the error of a newer request when a Resolve that started before it succeeds", async () => {
+    const { user, succeed } = await resolveSlowly("workbench");
+    const send = screen.getByRole("button", { name: "Send Transfer" });
+    await waitFor(() => expect(send).toBeEnabled());
+    api.createTransfer.mockRejectedValueOnce(new Error("The newer request failed"));
+    await user.click(send);
+    const error = await screen.findByRole("alert");
+
+    await act(async () => succeed({ ...unknownTransfer, state: "COMPLETED" }));
+
+    expect(await screen.findByText("Transfer tx-delayed resolved (COMPLETED)")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBe(error);
+  });
+
+  it.each([
+    ["workbench", "Traces"],
+    ["traces", "Workbench"],
+  ] as const)("says once that a Resolve failed after its view (%s) was left", async (tab, next) => {
+    const { user, fail } = await resolveSlowly(tab);
+    await user.click(screen.getAllByRole("button", { name: next })[0]);
+    expect(await screen.findByRole("button", { name: "Resolving..." })).toBeDisabled();
+
+    await act(async () => fail(new Error("No answer from the server")));
+
+    const said = await screen.findAllByText(/No answer from the server/);
+    expect(said).toHaveLength(1);
+    expect(said[0].closest("[aria-live], [role=alert]")).not.toBeNull();
+    expect(shownPayment()).toBe("tx-delayed");
+    expect(screen.getByRole("button", { name: "Resolve Transfer" })).toBeEnabled();
+  });
+
+  it("drops the failure of a Resolve of a left view once another payment is open", async () => {
+    const { user, fail } = await resolveSlowly("workbench");
+    await user.click(screen.getAllByRole("button", { name: "Traces" })[0]);
+    api.getTransfer.mockResolvedValue({ ...unknownTransfer, transactionId: "tx-newer" });
+    await user.type(await screen.findByRole("textbox", { name: "Lookup transactionId" }), "tx-newer");
+    await user.click(screen.getByRole("button", { name: "Search transfer" }));
+    await waitFor(() => expect(shownPayment()).toBe("tx-newer"));
+
+    await act(async () => fail(new Error("No answer from the server")));
+
+    expect(screen.queryByText(/No answer from the server/)).not.toBeInTheDocument();
+  });
+
+  it("does not take a Resolve in another network for one of the payment on the page", async () => {
+    const { user } = await resolveSlowly("traces");
+    expect(await screen.findByRole("button", { name: "Resolving..." })).toBeDisabled();
+    await user.selectOptions(await screen.findByRole("combobox", { name: /network/i }), "other");
+    api.getTransfer.mockResolvedValue({ ...unknownTransfer, networkId: "other" });
+    await user.type(await screen.findByRole("textbox", { name: "Lookup transactionId" }), "tx-delayed");
+    await user.click(screen.getByRole("button", { name: "Search transfer" }));
+
+    expect(await screen.findByRole("button", { name: "Resolve Transfer" })).toBeEnabled();
+  });
 });

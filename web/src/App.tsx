@@ -22,7 +22,9 @@ import {
   setStoredOperatorToken,
 } from "@/api/client";
 import {
+  formatMutationError,
   INITIAL_READ_ONLY_GUARD_STATE,
+  isOperatorGuardError,
   type ReadOnlyGuardState,
   reduceReadOnlyGuardState,
   subscribeApiAuthEvents,
@@ -263,6 +265,13 @@ function AppShell({
     upsertTransfer(tx);
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
     showToast(...resolveOutcome(tx));
+  };
+  const failLeftResolve = (transactionId: string, error: unknown) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== transactionId) return;
+    showToast(
+      formatMutationError(error, "Resolve failed", Boolean(getStoredOperatorToken())),
+      isOperatorGuardError(error) ? "warning" : "error",
+    );
   };
 
   useEffect(() => {
@@ -658,6 +667,7 @@ function AppShell({
               activeTransfer={activeTransfer}
               onTransferCreated={upsertTransferInScope}
               onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
             />
@@ -670,6 +680,8 @@ function AppShell({
               onSelect={openTransferInScope}
               onUpdate={openTransferInScope}
               onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
+              scopeEpoch={scopeEpoch}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />

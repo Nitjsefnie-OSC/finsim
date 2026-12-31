@@ -14,7 +14,7 @@ import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { PAGE_SIZE, useTransferHistory } from "@/features/traces/useTransferHistory";
-import { RESOLVE_MUTATION, useResolving } from "@/features/traces/useResolving";
+import { type ResolveScope, resolveMutationKey, useResolving } from "@/features/traces/useResolving";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
@@ -28,13 +28,11 @@ interface TracesViewProps {
   onUpdate: (tx: TransferResponse) => void;
   /** Takes the result of a Resolve that ended after this view was left. */
   onLeftResolve?: (tx: TransferResponse) => void;
+  /** Takes the failure of one. */
+  onLeftResolveError?: (transactionId: string, error: unknown) => void;
+  scopeEpoch?: number;
 
   onOpenLiveAuth?: () => void;
-}
-
-interface ResolveScope {
-  mode: ConnectionMode;
-  apiBaseUrl: string;
 }
 
 const historyButtonClass =
@@ -47,6 +45,8 @@ export function TracesView({
   onSelect,
   onUpdate,
   onLeftResolve,
+  onLeftResolveError,
+  scopeEpoch = 0,
 
   onOpenLiveAuth,
 }: TracesViewProps) {
@@ -63,12 +63,12 @@ export function TracesView({
   const detailRefreshVersion = useRef(0);
   const resolveScope = useRef<ResolveScope | null>(null);
   useLayoutEffect(() => {
-    resolveScope.current = { mode, apiBaseUrl };
+    resolveScope.current = { mode, apiBaseUrl, networkId, scopeEpoch };
     return () => {
       resolveScope.current = null;
       selectionRequest.current += 1;
     };
-  }, [mode, apiBaseUrl, networkId]);
+  }, [mode, apiBaseUrl, networkId, scopeEpoch]);
   const selectedId = selected?.transactionId;
   const activeTransferId = useRef(selectedId);
   const [detailStale, setDetailStale] = useState(false);
@@ -122,11 +122,12 @@ export function TracesView({
     }
   };
 
-  const resolving = useResolving(selectedId);
+  const shownScope = { mode, apiBaseUrl, networkId, scopeEpoch };
+  const resolving = useResolving(shownScope, selectedId);
   const resolveMutation = useMutation({
-    mutationKey: RESOLVE_MUTATION,
+    mutationKey: resolveMutationKey(shownScope),
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ onLeftResolve }),
+    onMutate: () => ({ onLeftResolve, onLeftResolveError }),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
     onSuccess: (tx, { id, scope }, context) => {
       if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
@@ -140,8 +141,11 @@ export function TracesView({
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
     },
-    onError: (err, { id, scope }) => {
-      if (resolveScope.current !== scope || activeTransferId.current !== id) return;
+    onError: (err, { id, scope }, context) => {
+      if (resolveScope.current !== scope || activeTransferId.current !== id) {
+        context?.onLeftResolveError?.(id, err);
+        return;
+      }
       const isAuthGuard = isOperatorGuardError(err);
       const msg = formatMutationError(
         err,
