@@ -76,7 +76,7 @@ class TransferPersistenceCostTests {
   @DisplayName("A payment stays within its budget of statements and commits")
   void paymentsStayWithinBudget() {
     assertCost(
-        "clean", new Cost(34, 14, 0), () -> expect(TransferState.COMPLETED, transfer("USD")));
+        "clean", new Cost(34, 13, 0), () -> expect(TransferState.COMPLETED, transfer("USD")));
     assertCost(
         "rejected by FinSim",
         new Cost(15, 5, 0),
@@ -96,7 +96,7 @@ class TransferPersistenceCostTests {
     legsAnswer(PaymentCallOutcome.rejected("AM04", "Insufficient funds"));
     assertCost(
         "rejected by the source",
-        new Cost(26, 10, 0),
+        new Cost(26, 9, 0),
         () -> expect(TransferState.REJECTED, transfer("USD")));
   }
 
