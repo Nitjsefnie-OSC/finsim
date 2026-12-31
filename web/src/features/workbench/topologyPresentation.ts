@@ -33,8 +33,8 @@ const DEBIT_STAGES = ["DEBIT_LEG", "debit_source"];
 const CREDIT_STAGES = ["CREDIT_LEG", "credit_destination", "query_credit", "resolve_credit"];
 const RESOLUTION_STAGES = ["RESOLUTION", "resolve", "resolve_credit"];
 const REVERSAL_STAGES = ["REVERSAL", "resolve_reversal"];
-// The server rejects here before it asks a participant for anything. The Demo refuses such a request instead.
-const ROUTING_STAGE = "validate_routing";
+// FinSim rejects here before it asks a participant for anything.
+const ROUTING_STAGES = ["VALIDATION", "validate_routing"];
 
 /** How far the legs of a transfer came. */
 function legProgress(transfer: TransferResponse | null) {
@@ -54,7 +54,7 @@ function legProgress(transfer: TransferResponse | null) {
     (DEBIT_STAGES.includes(stage) ||
       (RESOLUTION_STAGES.includes(stage) && transfer.emittedBy !== "DESTINATION"));
   return {
-    neverSent: transfer?.state === "REJECTED" && stage === ROUTING_STAGE,
+    neverSent: transfer?.state === "REJECTED" && ROUTING_STAGES.includes(stage),
     unknownLeg,
     reversal,
     debitFailed: debitRejected || unknownLeg === "DEBIT",

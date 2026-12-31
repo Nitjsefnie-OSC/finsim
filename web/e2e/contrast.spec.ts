@@ -82,6 +82,28 @@ const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
       await toastsGone(page);
     },
   },
+  {
+    name: "Cards with a hold that is partly captured",
+    open: async (page) => {
+      await visit(page, "/?tab=cards");
+      await page.getByRole("button", { name: "Authorize", exact: true }).click();
+      await page.getByRole("button", { name: "Capture part" }).click();
+      await expect(page.getByText("PARTIALLY_CAPTURED")).toBeVisible();
+      await toastsGone(page);
+    },
+  },
+  {
+    name: "Cards with an UNKNOWN capture",
+    open: async (page) => {
+      await visit(page, "/?tab=workbench");
+      await page.getByRole("button", { name: /Inject TIMEOUT/ }).first().press("Enter");
+      await page.getByRole("button", { name: "Cards", exact: true }).click();
+      await page.getByRole("button", { name: "Authorize", exact: true }).click();
+      await page.getByRole("button", { name: "Capture part" }).click();
+      await expect(page.getByText(/is UNKNOWN\. Capture and void are blocked/)).toBeVisible();
+      await toastsGone(page);
+    },
+  },
   { name: "Network", open: (page) => visit(page, "/?tab=network") },
   {
     name: "Network with a suspended bank",

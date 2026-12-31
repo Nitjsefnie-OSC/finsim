@@ -16,6 +16,18 @@ For a synthetic USD 100.00 hold, send `{"amount":"40.00","finalCapture":false}` 
 
 A void at this point releases 60 and preserves the settled 40. If the original capture had used `finalCapture: true`, it would already have released the remaining 60. Use the [API catalogue](../api-catalogue.md) for response codes and the [OpenAPI schemas](../../contract/finsim-v1.openapi.yaml) for request fields.
 
+## Follow a hold in the Cockpit
+
+The [Cards view](https://finsim.mhnuk2007.tech/cockpit/?tab=cards&mode=demo&network=sandbox) takes a hold through this lifecycle. In Demo Mode it needs no backend, and shows the cardholder's ledger, held and available balance after each step.
+
+1. Press **Authorize**. The USD 100.00 are held, and the ledger balance stays the same.
+2. Press **Capture part** for 40.00. USD 40.00 are settled, and 60.00 stay held.
+3. Press **Void**, or **Advance clock to expiry**. The remaining 60.00 are released.
+
+The timeline gives the virtual time of each step and links a capture to its trace. Holds, voids and expiries call no participant and have no trace. While a capture is `UNKNOWN`, capture and void are blocked, and the view leads to **Resolve Transfer** in Traces.
+
+The API has no list of authorizations, so the view shows the holds made in the current tab, until a reload or a reset. In Live mode the balances are missing, because the API has no endpoint for them yet ([#172](https://github.com/mhnuk2007/finsim/issues/172)).
+
 ## Capture and recovery
 
 FinSim commits a `PENDING` attempt and stable transfer ID before sending legs. Settlement ownership persists across short transactions via `V15__capture_settlement_owner.sql` ([#325](https://github.com/mhnuk2007/finsim/issues/325) / [#441](https://github.com/mhnuk2007/finsim/pull/441)), which adds `settlement_owner` (`UUID`), `settlement_boot` (`VARCHAR(64)`), and the `capture_owner_consistency` `CHECK` constraint on `authorization_captures` (requiring both columns to be `NULL` together, or both non-null with `outcome IN ('PENDING', 'UNKNOWN')` and a non-null `idempotency_key`). Settlement proceeds in three steps.
