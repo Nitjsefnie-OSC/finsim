@@ -311,7 +311,7 @@ describe("App shell", () => {
       },
     ]);
     api.getTransfer.mockResolvedValueOnce(uncachedTransfer);
-    window.history.replaceState({}, "", "/?tab=traces&tx=tx-uncached&network=fednow");
+    window.history.replaceState({}, "", "/?tab=traces&mode=live&tx=tx-uncached&network=fednow");
 
     renderWithProviders(<App />);
 

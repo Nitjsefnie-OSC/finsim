@@ -104,6 +104,8 @@ export type DemoPaymentPostOverride =
   | { kind: "REJECTED"; reasonCode: string; message?: string; once?: boolean };
 
 interface DemoState {
+  /** Names this state in a link: payment IDs start again with each one. */
+  session: string;
   institutions: Institution[];
   networks: Network[];
   faults: FaultRuleDto[];
@@ -169,6 +171,7 @@ function createInitialState(): DemoState {
   ]);
 
   return {
+    session: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(""),
     institutions,
     networks,
     faults: [],
@@ -194,6 +197,11 @@ let state: DemoState = createInitialState();
 
 export function resetDemoEngine(): void {
   state = createInitialState();
+}
+
+/** The session a Demo payment belongs to. A reload, another tab and a reset each have a new one. */
+export function getDemoSession(): string {
+  return state.session;
 }
 
 /** Whether a reset would lose anything: a payment, a fault rule, a member or clock time. */

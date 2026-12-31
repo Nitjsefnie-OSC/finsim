@@ -14,6 +14,8 @@ export interface CockpitUrlState {
   mode: ConnectionMode;
   networkId: string;
   txId: string | null;
+  /** The Demo session `txId` belongs to. Its IDs are used again in the next one. */
+  demoSession: string | null;
 }
 
 export function parseCockpitUrlState(
@@ -39,6 +41,7 @@ export function parseCockpitUrlState(
     mode,
     networkId,
     txId: rawTx,
+    demoSession: (mode === "demo" && rawTx && params.get("demoSession")?.trim()) || null,
   };
 }
 
@@ -52,6 +55,11 @@ export function buildCockpitSearch(state: CockpitUrlState, currentSearch = ""): 
     params.set("tx", state.txId);
   } else {
     params.delete("tx");
+  }
+  if (state.mode === "demo" && state.txId && state.demoSession) {
+    params.set("demoSession", state.demoSession);
+  } else {
+    params.delete("demoSession");
   }
   const encoded = params.toString();
   return encoded ? `?${encoded}` : "";
