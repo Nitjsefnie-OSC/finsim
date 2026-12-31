@@ -150,6 +150,7 @@ export function VirtualClockWidget({
     !advanceMutation.isPending &&
     !simulation.isPending;
   const isRunActive = mode === "demo" || run?.id !== undefined;
+  const canAdvance = canMutate && !(run?.id === undefined && run?.isBlocked);
 
   const offsetLabel = clock ? formatOffsetFromBaseline(clock.virtualNow, clock.baseline) : null;
 
@@ -301,7 +302,7 @@ export function VirtualClockWidget({
                 <button
                   key={jump.advanceBy}
                   type="button"
-                  disabled={!canMutate}
+                  disabled={!canAdvance}
                   onClick={() => handleQuickJump(jump.advanceBy)}
                   className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
@@ -366,12 +367,12 @@ export function VirtualClockWidget({
                 }
                 value={customValue}
                 onChange={(e) => setCustomValue(e.target.value)}
-                disabled={!canMutate}
+                disabled={!canAdvance}
                 className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
               />
               <button
                 type="submit"
-                disabled={!canMutate}
+                disabled={!canAdvance}
                 className="rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
               >
                 {advanceMutation.isPending ? "Advancing..." : "Advance"}

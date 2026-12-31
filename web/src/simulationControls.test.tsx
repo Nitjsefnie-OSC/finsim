@@ -19,6 +19,8 @@ const RESET = "POST /api/v1/simulations/reset";
 let servers: Record<string, FakeSimulation>;
 let server: FakeSimulation;
 let isLost: (request: string) => boolean;
+/** What something in front of the server answers in its place, after the server got the request. */
+let gateway: Record<string, { status: number; json: unknown }>;
 let confirm: MockInstance<typeof window.confirm>;
 
 const wait = (ms = 200) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -52,6 +54,14 @@ async function open(search: string) {
   await openPanel();
 }
 
+async function connect(url: string) {
+  fireEvent.click(screen.getByRole("button", { name: /Configure Live API connection/ }));
+  fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: url } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await wait();
+  await openPanel();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   resetDemoEngine();
@@ -60,12 +70,15 @@ beforeEach(() => {
   server = new FakeSimulation();
   servers = {};
   isLost = () => false;
+  gateway = {};
   confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const { origin, pathname } = new URL(url, "http://localhost");
-    const { status, json } = await (servers[origin] ?? server).answer(method, url, init?.body as string);
-    if (isLost(`${method} ${pathname}`)) throw new TypeError("Failed to fetch");
+    const answer = await (servers[origin] ?? server).answer(method, url, init?.body as string);
+    const request = `${method} ${pathname}`;
+    if (isLost(request)) throw new TypeError("Failed to fetch");
+    const { status, json } = gateway[request] ?? answer;
     return new Response(JSON.stringify(json), { status });
   });
 });
@@ -128,6 +141,20 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
     expect(runChanged(1, 2)).toBeInTheDocument();
   });
 
+  it("keep a newer run that was seen before the answer to a reset came", async () => {
+    await open("tab=traces&mode=live");
+    const releaseReset = server.hold(/reset$/);
+    await click("Reset Simulation");
+    server.startRun("run-3");
+    await wait(5_100);
+    expect(runChanged(1, 3)).toBeInTheDocument();
+
+    server.hold(/simulations\/status$/);
+    releaseReset();
+    await wait();
+    expect(runChanged(1, 3)).toBeInTheDocument();
+  });
+
   it("send one request at a time", async () => {
     await open("tab=workbench&mode=live");
     await save("start");
@@ -162,6 +189,24 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
     expect(runChanged(1, 2)).toBeInTheDocument();
   });
 
+  it.each([
+    ["Reset Simulation", RESET, "a gateway that gave up", { status: 504, json: "Gateway Timeout" }],
+    ["Reset Simulation", RESET, "a gateway with a code of its own", { status: 502, json: { code: "UPSTREAM", message: "Bad" } }],
+    ["Reset Simulation", RESET, "a page in place of the answer", { status: 200, json: "<html>" }],
+    ["Restore start", RESTORE, "a gateway that gave up", { status: 504, json: "Gateway Timeout" }],
+    ["Restore start", RESTORE, "an answer without the new run", { status: 200, json: {} }],
+  ])("do not call %s (%s) failed after %s, and send it once", async (name, request, _what, answer) => {
+    await open("tab=workbench&mode=live");
+    await save("start");
+    gateway = { [request]: answer };
+    await click(name);
+    expect(screen.getByRole("alert")).toHaveTextContent(/It may have been applied/);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Could not/);
+    expect(runChanged(1, 2)).toBeInTheDocument();
+    await wait(15_100);
+    expect(server.changes).toEqual([SAVE, request]);
+  });
+
   it("lock together with the clock when the server disabled them", async () => {
     await open("tab=workbench&mode=live");
     await save("start");
@@ -190,13 +235,16 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
     await wait(5_100);
 
     expect(panel().getByText(reason)).toBeInTheDocument();
-    expect(button("Restore start")).toBeDisabled();
+    const changes = ["Restore start", "+15m", "+1h", "+24h", "Advance"];
+    for (const name of changes) expect(button(name)).toBeDisabled();
+    expect(panel().getByLabelText(/advanceBy/)).toBeDisabled();
+    expect(panel().getAllByText("2026-01-01T00:00:00Z")).toHaveLength(2);
     if (!canReset) {
       expect(button("Reset Simulation")).toBeDisabled();
       return;
     }
     await click("Reset Simulation");
-    expect(button("Restore start")).toBeEnabled();
+    for (const name of changes) expect(button(name)).toBeEnabled();
     expect(panel().queryByText(reason)).not.toBeInTheDocument();
   });
 
@@ -266,13 +314,6 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
     const release = server.hold(/snapshots$/);
     await save("of the first");
 
-    const connect = async (url: string) => {
-      fireEvent.click(screen.getByRole("button", { name: /Configure Live API connection/ }));
-      fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: url } });
-      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-      await wait();
-      await openPanel();
-    };
     await connect("http://server-2:8080");
     expect(button("Reset Simulation")).toBeEnabled();
     release();
@@ -282,6 +323,43 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
 
     await connect("");
     expect(button("Restore of the first")).toBeEnabled();
+  });
+});
+
+describe("the inputs for a snapshot (#210)", () => {
+  it("belong to their server, also when a late answer of it empties them", async () => {
+    servers["http://server-2:8080"] = new FakeSimulation();
+    server.snapshots.push({
+      snapshotId: "snap-1",
+      name: "elsewhere",
+      sourceRunId: "run-1",
+      bootId: "boot-1",
+      virtualTimestamp: "2026-01-01T00:00:00Z",
+    });
+    const inputs = () => ["Snapshot name", "Snapshot ID"].map((label) => panel().getByLabelText(label));
+    const type = (value: string) => inputs().forEach((input) => fireEvent.change(input, { target: { value } }));
+    const expectValue = (value: string) => inputs().forEach((input) => expect(input).toHaveValue(value));
+
+    await open("tab=workbench&mode=live");
+    type("snap-1");
+    const releaseSave = server.hold(/snapshots$/);
+    await click("Save Snapshot");
+    await connect("http://server-2:8080");
+    expectValue("");
+    type("snap-1");
+    releaseSave();
+    await wait();
+    expectValue("snap-1");
+
+    await connect("");
+    expect(inputs()[0]).toHaveValue("");
+    expect(inputs()[1]).toHaveValue("snap-1");
+    const releaseRestore = server.hold(/restore$/);
+    await click("Restore by ID");
+    await connect("http://server-2:8080");
+    releaseRestore();
+    await wait();
+    expectValue("snap-1");
   });
 });
 
@@ -329,6 +407,25 @@ describe("the snapshot and reset controls in Demo Mode (#210)", () => {
     expect(sourceBalance()).toBe("1000.00");
     expect(shownPayment()).toBeNull();
     expect(screen.queryByText(/DEMO_RESET|before this change ran/)).not.toBeInTheDocument();
+  });
+
+  it("leave the open Live payment alone when a restore ends after the switch to Live", async () => {
+    server.pay("tx-1");
+    await open("tab=traces&mode=demo");
+    await save("start");
+    const session = getDemoSession();
+    fireEvent.click(button("Restore start"));
+    await wait(10);
+    fireEvent.click(screen.getByRole("button", { name: "Live API" }));
+    await wait(40);
+    fireEvent.click(screen.getByRole("button", { name: /^tx-1/ }));
+    await wait(10);
+    expect(shownPayment()).toBe("tx-1");
+    expect(getDemoSession()).toBe(session);
+
+    await wait();
+    expect(getDemoSession()).not.toBe(session);
+    expect(shownPayment()).toBe("tx-1");
   });
 
   it("restore a snapshot from before a reset", async () => {

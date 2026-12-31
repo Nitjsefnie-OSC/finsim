@@ -9,18 +9,29 @@ const RUN_CHECK_MS = 5_000;
 /** The active run, or why nobody can say which one it is. */
 export type SimulationRun =
   | { id: string; bootId?: string }
-  | { id?: undefined; unconfirmed: string; canReset?: boolean };
+  | {
+      id?: undefined;
+      unconfirmed: string;
+      /** Whether the server itself says that it takes no new work now. */
+      isBlocked?: boolean;
+      canReset?: boolean;
+    };
 
 function readRun(status: SimulationStatus | undefined, isError: boolean): SimulationRun {
   if (isError) return { unconfirmed: "The Live API does not say which run is active." };
   if (!status) return { unconfirmed: "Checking which run is active." };
   if (status.lifecycleStatus === "FAILED_RESTORE") {
-    return { unconfirmed: "A restore failed. The simulation needs a reset.", canReset: !status.draining };
+    return {
+      unconfirmed: "A restore failed. The simulation needs a reset.",
+      isBlocked: true,
+      canReset: !status.draining,
+    };
   }
   if (status.lifecycleStatus !== "ACTIVE" || status.draining) {
     // A change that broke off can leave the status at RESTORE_PENDING. A reset ends that too.
     return {
       unconfirmed: "The simulation is changing. Wait until its run is active.",
+      isBlocked: true,
       canReset: !status.draining,
     };
   }

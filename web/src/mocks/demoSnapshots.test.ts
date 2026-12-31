@@ -74,6 +74,28 @@ describe("Demo snapshots (#210)", () => {
     });
   });
 
+  it("give a later card hold no ID that a restored one has, or had before the restore", () => {
+    const hold = (key: string, amount: string) =>
+      demoEngine.authorize(key, { networkId: "sandbox", ...PARTIES, money: { amount, currency: "USD" } })
+        .authorizationId;
+    const earlier = hold("hold-key-1", "100.00");
+    const later = hold("hold-key-2", "100.00");
+    demoEngine.voidAuthorization(earlier, "void-key-1");
+    const snapshotId = save();
+    const afterTheSave = hold("hold-key-3", "10.00");
+    demoEngine.restoreSnapshot(snapshotId);
+    const afterTheRestore = hold("hold-key-4", "25.00");
+
+    expect(new Set([earlier, later, afterTheSave, afterTheRestore]).size).toBe(4);
+    expect(demoEngine.getAuthorization(later)).toMatchObject({ state: "AUTHORIZED", remainingHold: "100.00" });
+    expect(getDemoLedger("bank-a", "ACC-1")).toMatchObject({ held: "125.00", available: "875.00" });
+
+    resetDemoEngine();
+    demoEngine.restoreSnapshot(snapshotId);
+    expect(hold("hold-key-5", "25.00")).not.toBe(later);
+    expect(getDemoLedger("bank-a", "ACC-1")).toMatchObject({ held: "125.00", available: "875.00" });
+  });
+
   it("keep institutions and networks as they are, and use no payment ID twice", () => {
     pay();
     const snapshotId = save();

@@ -159,6 +159,7 @@ interface DemoState {
   holdAnswers: Map<string, { fingerprint: string; answer: AuthorizationResponse }>;
   seq: number;
   faultSeq: number;
+  holdSeq: number;
   virtualOffsetMs: number;
   changed: boolean;
 }
@@ -227,6 +228,7 @@ function createInitialState(): DemoState {
     holdAnswers: new Map(),
     seq: 1,
     faultSeq: 1,
+    holdSeq: 1,
     virtualOffsetMs: 0,
     changed: false,
   };
@@ -237,7 +239,7 @@ let state: DemoState = createInitialState();
 /** What a restore brings back. The rest starts empty, as in a new run of the server. */
 type SavedDemoState = Pick<
   DemoState,
-  "accounts" | "faults" | "prngs" | "holds" | "seq" | "faultSeq" | "virtualOffsetMs"
+  "accounts" | "faults" | "prngs" | "holds" | "seq" | "faultSeq" | "holdSeq" | "virtualOffsetMs"
 >;
 
 /** They outlive a reset, as they do on the server, and end with the page. */
@@ -1797,12 +1799,12 @@ export const demoEngine = {
       );
     }
     expireDueHolds();
-    const { accounts, faults, prngs, seq, faultSeq, virtualOffsetMs } = state;
+    const { accounts, faults, prngs, seq, faultSeq, holdSeq, virtualOffsetMs } = state;
     const holds = new Map(Array.from(state.holds).filter(([, hold]) => isOpenHold(hold)));
     const snapshotId = `snap-${String(demoSnapshots.size + 1).padStart(4, "0")}`;
     demoSnapshots.set(
       snapshotId,
-      structuredClone({ accounts, faults, prngs, holds, seq, faultSeq, virtualOffsetMs }),
+      structuredClone({ accounts, faults, prngs, holds, seq, faultSeq, holdSeq, virtualOffsetMs }),
     );
     return {
       snapshotId,
@@ -1818,7 +1820,7 @@ export const demoEngine = {
     if (!saved) {
       throw new DemoApiError(404, "SNAPSHOT_NOT_FOUND", `Snapshot '${snapshotId}' not found.`);
     }
-    const { institutions, networks, seq, faultSeq } = state;
+    const { institutions, networks, seq, faultSeq, holdSeq } = state;
     state = {
       ...createInitialState(),
       ...structuredClone(saved),
@@ -1827,6 +1829,7 @@ export const demoEngine = {
       // An ID that was used since then, or before a reset, is never used again.
       seq: Math.max(seq, saved.seq),
       faultSeq: Math.max(faultSeq, saved.faultSeq),
+      holdSeq: Math.max(holdSeq, saved.holdSeq),
     };
     return { simulationRunId: state.session, lifecycleStatus: "ACTIVE" };
   },
@@ -2501,7 +2504,7 @@ export const demoEngine = {
         );
       }
       const hold: DemoHold = {
-        id: `auth-${String(state.holds.size + 1).padStart(5, "0")}`,
+        id: `auth-${String(state.holdSeq++).padStart(5, "0")}`,
         request: { networkId, from, to },
         currency: money.currency,
         state: "AUTHORIZED",
