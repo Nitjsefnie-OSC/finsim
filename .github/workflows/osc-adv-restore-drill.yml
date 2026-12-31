@@ -1,0 +1,113 @@
+name: OSC adv restore drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Git branch, tag, or 40-character commit SHA to validate'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+env:
+  B: http://localhost
+jobs:
+  old-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: { ref: '${{ inputs.target_ref }}' }
+    - name: Start the old host
+      run: |
+        echo "checked-out SHA: $(git rev-parse HEAD)"; hostname; cat /proc/sys/kernel/random/boot_id
+        sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
+          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\)=.*/\1=true/' .env.example > .env
+        docker compose -f docker-compose.prod.yml up -d --build --wait --quiet-pull 2>&1 | tail -20
+    - name: Make history
+      run: |
+        set -euo pipefail
+        mkdir facts; json='Content-Type: application/json'
+        pay() { curl -sS -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: $1" \
+          -d "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},\"money\":{\"amount\":\"$2\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}"; }
+        run() { curl -sS "$B/api/v1/simulations/status" | jq -r .activeRunId; }
+        run > facts/run1
+        pay first 100.00 | tee /dev/stderr | jq -r .transactionId > facts/first
+        pay toomuch 999999.00 | jq -c '{transactionId,state,reasonCode}'
+        curl -sS -X POST "$B/api/v1/simulations/reset"; echo
+        run > facts/run2
+        pay second 25.50 | jq -r .transactionId > facts/second
+        curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"bank-b","type":"TIMEOUT","stage":"CREDIT","behavior":"RESPONSE_LOST_AFTER_PROCESSING","times":1}'; echo
+        pay unknown 40.00 | tee /dev/stderr | jq -r .transactionId > facts/unknown
+        curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | tee /dev/stderr | jq -r .authorizationId > facts/hold
+        curl -sS -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: capture' -d '{"amount":"40.00","finalCapture":false}'; echo
+        curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"atm-01","type":"DELAY","delayMs":5}'; echo
+        curl -sS -X POST "$B/api/v1/simulations/snapshots" -H "$json" -d '{"name":"before-the-backup"}' | tee /dev/stderr | jq -r .snapshotId > facts/snapshot
+        echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
+        cat > read.sh <<'S'
+        # what the API answers about history
+        for t in first second unknown; do curl -sS "$B/api/v1/transfers/$(<facts/$t)"; echo; curl -sS "$B/api/v1/transfers/$(<facts/$t)/trace"; echo; done
+        curl -sS "$B/api/v1/authorizations/$(<facts/hold)"; echo
+        curl -sS "$B/api/v1/transfers?simulationRunId=$(<facts/run1)&limit=100"; echo
+        S
+        bash read.sh > facts/history.jsonl; cp read.sh facts/
+        for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
+        date -u +%FT%TZ > facts/history-read-at
+    - name: Back up while payments go on
+      run: |
+        set -euo pipefail
+        (for i in $(seq 400); do curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H 'Content-Type: application/json' -H "Idempotency-Key: load-$i" \
+          -d '{"from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"0.01","currency":"USD"},"reference":"load"}'; done > load.txt) & load=$!
+        sleep 2; n0=$(wc -l < load.txt)
+        time scripts/restore-drill.sh backup backup
+        echo "payments before the backup $n0, after it $(wc -l < load.txt)"; wait $load; sort load.txt | uniq -c
+        ls -l backup; cat backup/inventory.txt; cat backup/SHA256SUMS
+        docker compose -f docker-compose.prod.yml exec -T postgres ls -A /tmp
+        scripts/restore-drill.sh backup backup && exit 1 || echo "an existing directory is refused"
+        scripts/restore-drill.sh restore backup && exit 1 || echo "a database in use is refused"
+    - uses: actions/upload-artifact@v4
+      with: { name: backup, path: backup }
+    - uses: actions/upload-artifact@v4
+      with: { name: facts, path: facts }
+  new-host:
+    needs: old-host
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: { ref: '${{ inputs.target_ref }}' }
+    - uses: actions/download-artifact@v4
+      with: { name: backup, path: backup }
+    - uses: actions/download-artifact@v4
+      with: { name: facts, path: facts }
+    - name: Restore
+      run: |
+        set -euo pipefail
+        hostname; cat /proc/sys/kernel/random/boot_id; docker volume ls; docker ps -a; nproc; free -h | head -2
+        sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
+          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\)=.*/\1=true/' .env.example > .env
+        cp -r backup damaged; printf x | dd of=damaged/finsim.dump bs=1 seek=2000 conv=notrunc status=none
+        scripts/restore-drill.sh restore damaged && exit 1 || echo "a damaged backup is refused"
+        docker volume ls
+        date -u; scripts/restore-drill.sh restore backup > restore.txt 2> restore.err || { cat restore.txt; tail -60 restore.err; exit 1; }
+        grep -v '^#' restore.err | tail -5; cat restore.txt
+    - name: Compare and use it
+      run: |
+        set -uo pipefail
+        json='Content-Type: application/json'; bad=0
+        bash facts/read.sh > now.jsonl; diff facts/history.jsonl now.jsonl && echo "SAME: history reads as before ($(wc -l < now.jsonl) answers)" || bad=1
+        echo "--- status, clock, faults"; curl -sS "$B/api/v1/simulations/status"; echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
+        echo "--- the snapshot of the old boot"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/simulations/snapshots/$(<facts/snapshot)/restore"
+        echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
+        echo "--- resolve the UNKNOWN transfer"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/transfers/$(<facts/unknown)/resolve"
+        curl -sS "$B/api/v1/transfers/$(<facts/unknown)/trace"; echo
+        echo "--- capture and void the old hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: later' -d '{"amount":"10.00","finalCapture":false}'
+        curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/void" -H 'Idempotency-Key: void'
+        echo "--- the clock past the expiry of the hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/clock/advance" -H "$json" -d '{"advanceBy":"PT200H"}'; curl -sS "$B/api/v1/authorizations/$(<facts/hold)"; echo
+        echo "--- the old key again, and a new payment"
+        for k in second new; do curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: $k" \
+          -d "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},\"money\":{\"amount\":\"25.50\",\"currency\":\"USD\"},\"reference\":\"drill $k\"}"; done
+        docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
+        docker compose -f docker-compose.prod.yml logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
+        exit $bad
