@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,6 +143,10 @@ describe("the lesson about a lost reply (#314)", () => {
     await user.click(button);
     await waitFor(() => expect(demoEngine.createTransfer).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: LOST_ACK.label })).toBeDisabled();
+    const rules = await demoEngine.listFaults();
+    fireEvent.click(screen.getByLabelText("+ Inject TIMEOUT for bank-a"));
+    expect(await screen.findByText(/A preset is running/)).toBeVisible();
+    expect(await demoEngine.listFaults()).toEqual(rules);
     await act(async () => answer());
     await lesson();
   });

@@ -20,7 +20,7 @@ The development server runs at `http://localhost:3001` (leaving port `3000` free
 | `NEXT_PUBLIC_COCKPIT_URL` | `/quickstart/` fallback (`https://finsim.mhnuk2007.tech/cockpit/` in `.env.example`, `/cockpit/` in `docker-compose.prod.yml`) | Target URL for "Launch Simulation Cockpit" CTAs |
 | `NEXT_PUBLIC_SITE_URL` | `https://finsim.mhnuk2007.tech` | Canonical origin for `sitemap.xml`, `robots.txt`, JSON-LD, and Open Graph metadata |
 
-Demo links preserve the configured Cockpit path and select `mode=demo`, `tab=workbench` and `network=sandbox`. With no configured URL the homepage opens Quickstart, which points to the local Vite server on port 3000. The supplied `.env.example` points to the hosted Cockpit. Use `/cockpit/` behind the production proxy. The site reads these public values at build time.
+Demo links preserve the configured Cockpit path and select `mode=demo`, `tab=workbench` and `network=sandbox`. **Try a lost reply** on the homepage adds `lesson=lost-reply`. With no configured URL the homepage opens Quickstart, which points to the local Vite server on port 3000. The supplied `.env.example` points to the hosted Cockpit. Use `/cockpit/` behind the production proxy. The site reads these public values at build time.
 
 ## Verification
 

@@ -7,6 +7,7 @@ build instead, and runs nothing else.
 import argparse
 import json
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -249,6 +250,17 @@ def check_handoff(page, origin):
             raise AssertionError(f"The Cockpit reports {problems}")
 
 
+def check_lesson(page, origin):
+    page.goto(origin + "/")
+    with page.expect_popup() as opened:
+        page.get_by_role("link", name="Try a lost reply").press("Enter")
+    preview = opened.value.get_by_role("region", name=re.compile("Preview: Lost Ack"))
+    expect(preview).to_contain_text("Sends USD 50.00 from bank-a:ACC-1 to bank-b:ACC-2")
+    if "tx" in parse_qs(urlsplit(opened.value.url).query):
+        raise AssertionError("The link of the homepage sent a payment")
+    opened.value.close()
+
+
 def check_roadmap(page, origin):
     page.goto(origin + "/roadmap/#availability")
     page.set_viewport_size({"width": 360, "height": 850})
@@ -446,7 +458,10 @@ def run(origin, cockpit):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         for theme in ("light", "dark"):
-            run_checks(browser, origin, theme, {"Cockpit handoff": check_handoff} if cockpit else {
+            run_checks(browser, origin, theme, {
+                "Cockpit handoff": check_handoff,
+                "homepage lesson": check_lesson,
+            } if cockpit else {
                 "recorder and clipboard": partial(check_recorder, theme=theme),
                 "homepage tabs": check_tab_keys,
                 "denied clipboard": check_denied_clipboard,
