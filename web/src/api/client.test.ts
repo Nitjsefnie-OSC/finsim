@@ -622,6 +622,13 @@ describe("successful Live API answers (#355)", () => {
     await expect(call(answerWith(""))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
+  it("refuses a Resolve answer for another transfer", async () => {
+    const other = JSON.stringify({ ...transfer, transactionId: "tx-2" });
+    await expect(answerWith(other).resolveTransfer("tx-1")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+  });
+
   it("does not take a refused write for an unlocked API", async () => {
     const events: ApiAuthEvent[] = [];
     const unsubscribe = subscribeApiAuthEvents((event) => events.push(event));

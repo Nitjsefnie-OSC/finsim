@@ -40,6 +40,12 @@ export const transferShape = documentWith({
   stageHistory: listOf(documentWith({ stage: text, outcome: text, at: text })),
 });
 
+/** An answer for another transfer says nothing about this one. */
+export const transferOf =
+  (transactionId: string): ResponseShape =>
+  (value) =>
+    transferShape(value) && (value as { transactionId: string }).transactionId === transactionId;
+
 export const transferPageShape = documentWith({
   items: listOf(documentWith(transferSummaryFields)),
   total: count,
