@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const LESSON = "/?tab=workbench&mode=demo&lesson=lost-reply";
+
 const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
   { name: "Workbench", open: (page) => visit(page, "/?tab=workbench") },
   {
@@ -8,6 +10,30 @@ const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
       await losePayment(page);
       await page.getByRole("button", { name: "Duplicate Delivery ($25)" }).click();
       await expect(page.getByRole("button", { name: "Run Preset" })).toBeVisible();
+    },
+  },
+  {
+    name: "the lesson about a lost reply before it runs",
+    open: async (page) => {
+      await visit(page, LESSON);
+      await expect(page.getByRole("button", { name: "Run Preset" })).toBeVisible();
+    },
+  },
+  {
+    name: "the lesson with an uncertain payment",
+    open: async (page) => {
+      await visit(page, LESSON);
+      await page.getByRole("button", { name: "Run Preset" }).click();
+      await expect(page.getByRole("button", { name: "Resolve the lesson's payment" })).toBeEnabled();
+      await toastsGone(page);
+    },
+  },
+  {
+    name: "the lesson refused in Live mode",
+    open: async (page) => {
+      await page.route(/\/(api|actuator)\//, (route) => route.fulfill({ status: 503, json: {} }));
+      await visit(page, LESSON.replace("mode=demo", "mode=live"));
+      await expect(page.getByRole("status", { name: "Lesson not started" })).toBeVisible();
     },
   },
   {
