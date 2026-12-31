@@ -879,6 +879,7 @@ paths:
       summary: Reserve funds for a card authorization.
       description: |
         Matching keys replay the original response. The platform reserves funds in the active simulation run.
+        Funds of a payment or withdrawal that is still in progress or `UNKNOWN` are not available. Resolve it first.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:

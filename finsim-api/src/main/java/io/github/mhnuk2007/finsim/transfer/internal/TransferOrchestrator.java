@@ -236,11 +236,25 @@ public class TransferOrchestrator {
           ex.getMessage());
     }
 
-    // 1b. Protect active authorization holds on customer accounts before external debit dispatch.
+    // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
+    Instant now = clock.instant();
+    Transfer transfer =
+        Transfer.create(
+            transactionId, networkId, idempotencyKey, from, to, money, request.reference(), now);
+    if (settlesAuthorizationHold) {
+      transfer.useAuthorizationHoldSettlement();
+    }
+    transfer.accept("accepted", clock.instant());
+    transfer.startProcessing("debit_source", clock.instant());
+
+    // 2b. Save it together with the check against active holds, before the external debit.
     if (ledgerService != null && !settlesAuthorizationHold) {
       try {
-        ledgerService.assertHoldSafeForDebit(
-            SimulationRunContext.resolveRunId(runContext), from, money);
+        ledgerService.admitDebit(
+            SimulationRunContext.resolveRunId(runContext),
+            from,
+            money,
+            () -> persistenceHelper.persistTransfer(transfer));
       } catch (InsufficientAvailableBalanceException ex) {
         return createAndReject(
             transactionId,
@@ -255,19 +269,9 @@ public class TransferOrchestrator {
             Emitter.FINSIM,
             ex.getMessage());
       }
+    } else {
+      persistTransfer(transfer);
     }
-
-    // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
-    Instant now = clock.instant();
-    Transfer transfer =
-        Transfer.create(
-            transactionId, networkId, idempotencyKey, from, to, money, request.reference(), now);
-    if (settlesAuthorizationHold) {
-      transfer.useAuthorizationHoldSettlement();
-    }
-    transfer.accept("accepted", clock.instant());
-    transfer.startProcessing("debit_source", clock.instant());
-    persistTransfer(transfer);
 
     if (traceRecorder != null) {
       traceRecorder.recordTogether(

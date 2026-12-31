@@ -6,6 +6,8 @@
 
 An authorization increases the cardholder's reserved balance and reduces available balance by the same amount. Settled balance stays unchanged. A capture settles the captured amount and consumes that portion of the reservation. A final capture also releases any uncaptured remainder. Void and expiry release the remainder and preserve earlier settlements.
 
+A payment or an ATM withdrawal that is on its way to the cardholder's bank has a claim on the account too. An authorization that needs those funds is refused with `422 INSUFFICIENT_AVAILABLE_BALANCE`. For an `UNKNOWN` transfer this lasts until it is resolved. See [debits on their way](ledger.md#3-materialized-balance--conservation-invariants).
+
 Each mutation requires an idempotency key. Replaying a completed request returns its original response and GET returns current state. A capture response includes the resulting transfer ID and state. A replacement capture after rejection uses a new key. A refund uses a sibling transfer with the captured transfer ID as its reference.
 
 ## Inspect a partial capture

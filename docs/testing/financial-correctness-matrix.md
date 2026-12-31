@@ -50,6 +50,7 @@ Each row inherits section 1. Use the named suite fixture where amounts differ fr
 | FC-008 | Reuse key with changed amount or ATM operation | HTTP 409, original payload and effects preserved. Invalid or missing key rejected before dispatch | W, A |
 | FC-009a | Hold 200, start non-final capture 80, advance past expiry during capture | Keep 200 reserved while unresolved. Resolve twice. One HOLD_CAPTURE for 80, expire unused 120, reserved zero. Replay original command and inspect current authorization separately | H |
 | FC-009b | Reserve funds, attempt an ordinary debit against the held amount | Reject an unaffordable debit. Preserve hold and posted balance. Void or expire eligible unused funds once | P, H |
+| FC-009d | Race a hold with a payment or ATM debit after admission and before the participant applies it. Repeat with a lost reply and a stop after dispatch | Refuse the hold that needs the debit's funds, in both orders. One applied debit, one journal effect, equal participant and ledger balances after recovery | Q |
 | FC-009c | Destination rejects capture after source debit | Verify reversal, no successful capture posting and original hold preserved until eligible release | H |
 | FC-010a | Interrupt after remote credit or during local finalization | Recover original participant identities, fence stale owner, one capture journal and no second applied debit or credit | H. Gap — independently observe effects across a full process kill |
 | FC-010b | Leave stale IN_PROGRESS after settlement journal, race recovery | Healthy owner cannot be reclaimed. One claimant wins stale work. Existing journal is not posted again | S |
@@ -128,6 +129,7 @@ From the repository root use JDK 21 and a working Docker environment for Postgre
   --tests '*.Adr0001StubBankRecoveryIntegrationTests' \
   --tests '*.AuthorizationLifecycleIntegrationTests' \
   --tests '*.HoldProtectionIntegrationTests' \
+  --tests '*.HoldAdmissionIntegrationTests' \
   --tests '*.StaleInProgressRecoveryIntegrationTests' \
   --tests '*.DoubleEntryLedgerIntegrationTests' \
   --tests '*.SimulationLifecyclePersistenceIntegrationTests' \
@@ -169,6 +171,7 @@ These methods are entry points into the suites at the reviewed revision. Read th
 | B | [Adr0001StubBankRecoveryIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/Adr0001StubBankRecoveryIntegrationTests.java) | `executesSharedFourCaseFixtureAgainstRealStubBanks`, `inconclusiveQueriesNeverAuthorizeAnotherPayment`, `coversPendingUnavailableExplicitRefusalAndLostReversalReplyWithStubBanks` |
 | H | [AuthorizationLifecycleIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/AuthorizationLifecycleIntegrationTests.java) | `clockAdvanceDuringCaptureDefersExpiryUntilResolution`, `interruptionAfterRemoteCreditRecoversFromEvidenceWithoutRedispatch`, `staleOwnerCannotPublishAndNextBootCanFinishTheDurableTransfer` |
 | P | [HoldProtectionIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/HoldProtectionIntegrationTests.java) | `protectsHoldsFromOrdinaryDebits` |
+| Q | [HoldAdmissionIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/HoldAdmissionIntegrationTests.java) | `admittedDebitKeepsItsFunds`, `lostAnswerKeepsTheFunds`, `stopAfterDispatchKeepsTheFunds` |
 | S | [StaleInProgressRecoveryIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/StaleInProgressRecoveryIntegrationTests.java) | `concurrentClaimAllowsOnlyOneWinner`, `recoversStaleInProgressAfterSettleJournalWithoutDuplicatePostings` |
 | L | [DoubleEntryLedgerIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/DoubleEntryLedgerIntegrationTests.java) | `databaseConstraintTriggerRejectsRawSqlUnbalancedEntry`, `thousandRandomizedTransfersPassAuditEquivalence` |
 | R | [SimulationLifecyclePersistenceIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/SimulationLifecyclePersistenceIntegrationTests.java) | `captureAndRestoreReproducesDeterministicStateAndIsolatesIdempotencyKeys`, `preCommitAbortVsPostCommitFailedRestoreAndResetRecovery` |

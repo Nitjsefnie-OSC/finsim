@@ -10,6 +10,7 @@ import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
+import io.github.mhnuk2007.finsim.ledger.PendingDebits;
 import io.github.mhnuk2007.finsim.ledger.internal.AccountRepository;
 import io.github.mhnuk2007.finsim.ledger.internal.JournalEntryRepository;
 import io.github.mhnuk2007.finsim.ledger.internal.JournalPostingRepository;
@@ -37,7 +38,8 @@ final class OpeningBatches extends LedgerService {
         app.getBean(VirtualClock.class),
         app.getBean(Clock.class),
         app.getBean(PlatformTransactionManager.class),
-        app.getBean(JdbcTemplate.class));
+        app.getBean(JdbcTemplate.class),
+        app.getBean(PendingDebits.class));
     if (limit < 0) throw new IllegalArgumentException("Negative opening batch size");
     this.limit = limit;
   }

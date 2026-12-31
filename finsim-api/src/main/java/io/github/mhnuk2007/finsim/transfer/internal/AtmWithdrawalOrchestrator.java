@@ -210,26 +210,6 @@ public class AtmWithdrawalOrchestrator {
           ex.getMessage());
     }
 
-    // Protect active authorization holds on customer accounts before external debit dispatch.
-    if (ledgerService != null) {
-      try {
-        ledgerService.assertHoldSafeForDebit(
-            SimulationRunContext.resolveRunId(runContext), from, money);
-      } catch (InsufficientAvailableBalanceException ex) {
-        return createAndReject(
-            transactionId,
-            networkId,
-            idempotencyKey,
-            from,
-            atmAccount,
-            money,
-            request.reference(),
-            ReasonCode.AM04.code(),
-            Emitter.FINSIM,
-            ex.getMessage());
-      }
-    }
-
     Instant now = clock.instant();
     Transfer transfer =
         Transfer.create(
@@ -252,7 +232,31 @@ public class AtmWithdrawalOrchestrator {
             money.amount(),
             money.currency(),
             now);
-    persistenceHelper.persistWithdrawal(transfer, withdrawal);
+
+    // Save it together with the check against active holds, before the external debit.
+    if (ledgerService != null) {
+      try {
+        ledgerService.admitDebit(
+            SimulationRunContext.resolveRunId(runContext),
+            from,
+            money,
+            () -> persistenceHelper.persistWithdrawal(transfer, withdrawal));
+      } catch (InsufficientAvailableBalanceException ex) {
+        return createAndReject(
+            transactionId,
+            networkId,
+            idempotencyKey,
+            from,
+            atmAccount,
+            money,
+            request.reference(),
+            ReasonCode.AM04.code(),
+            Emitter.FINSIM,
+            ex.getMessage());
+      }
+    } else {
+      persistenceHelper.persistWithdrawal(transfer, withdrawal);
+    }
 
     if (traceRecorder != null) {
       traceRecorder.recordTogether(

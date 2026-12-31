@@ -35,6 +35,7 @@ The ledger records platform effects by simulation run. Participant account balan
   verified by `LedgerService.auditRunBalances(simulationRunId)`.
 - **Conservation Invariant (Roadmap Correction 2):** `accounts.reserved_balance >= 0`, `available_balance = settled_balance - reserved_balance`, and `available_balance + reserved_balance == settled_balance`.
 - **Hold Lifecycle (`placeHold`, `releaseHold`, `captureHold`):** Placing or releasing an authorization hold updates `reserved_balance` without touching `settled_balance`. Capturing a hold atomically releases the held amount (plus any unused `releaseRemainder`) and writes a balanced `HOLD_CAPTURE` journal entry.
+- **Debits on their way (`admitDebit`, `PendingDebits`):** A participant applies a debit before the ledger posts it. `admitDebit` stores the transfer in the transaction that checks the account, under the account's row lock, and commits before the call. Until the debit is posted or rejected, `placeHold` and the check of another debit beside a hold subtract it from `available_balance`. A debit counts while its transfer is neither `COMPLETED` nor `REJECTED` and has no `:debit` or `:settle` entry, so it also counts after a lost answer or a restart: while it is `UNKNOWN`, a hold that needs its funds gets `422 INSUFFICIENT_AVAILABLE_BALANCE`. `reserved_balance` holds authorizations only. A capture is not counted, since it uses its own hold, and an account without a hold leaves the decision to its participant.
 
 ## 4. Run-Scoped Lineage (`simulation_run_id`) & `FIXTURE_EQUITY`
 
