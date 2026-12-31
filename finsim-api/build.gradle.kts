@@ -30,6 +30,12 @@ dependencies {
     testImplementation(libs.json.schema.validator)
 }
 
+// Tests compare these files with the application, so a change of one has to run them again.
+tasks.named<Test>("test") {
+    inputs.files("../SECURITY.md", "../docs/api-catalogue.md").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("../contract").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // Invoked only by scripts/payment-load.sh with its own disposable PostgreSQL cluster.
 fun registerLoadTask(taskName: String, entryPoint: String) = tasks.register<JavaExec>(taskName) {
     classpath = sourceSets["test"].runtimeClasspath
