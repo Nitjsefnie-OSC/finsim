@@ -29,26 +29,27 @@ jobs:
       run: |
         set -euo pipefail
         mkdir facts; json='Content-Type: application/json'
+        keep() { local a; a=$(</dev/stdin); echo "$a" >&2; jq -r "$1" <<< "$a"; }
         pay() { curl -sS -X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H "Idempotency-Key: drill-$1" \
           -d "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},\"money\":{\"amount\":\"$2\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}"; }
         run() { curl -sS "$B/api/v1/simulations/status" | jq -r .activeRunId; }
         run > facts/run1
-        pay first 100.00 | tee /dev/stderr | jq -r .transactionId > facts/first
+        pay first 100.00 | keep .transactionId > facts/first
         pay toomuch 999999.00 | jq -c '{transactionId,state,reasonCode}'
         curl -sS -X POST "$B/api/v1/simulations/reset"; echo
         run > facts/run2
         pay second 25.50 | jq -r .transactionId > facts/second
+        curl -sS -X POST "$B/api/v1/simulations/snapshots" -H "$json" -d '{"name":"before-the-backup"}' | keep .snapshotId > facts/snapshot
+        [[ $(<facts/snapshot) != null ]]
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"bank-b","type":"TIMEOUT","stage":"CREDIT","behavior":"RESPONSE_LOST_AFTER_PROCESSING","times":1}'; echo
-        pay unknown 40.00 | tee /dev/stderr | jq -r .transactionId > facts/unknown
-        curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: drill-hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | tee /dev/stderr | jq -r .authorizationId > facts/hold
+        pay unknown 40.00 | keep .transactionId > facts/unknown
+        curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: drill-hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | keep .authorizationId > facts/hold
         curl -sS -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-capture' -d '{"amount":"40.00","finalCapture":false}'; echo
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"atm-01","type":"DELAY","delayMs":5}'; echo
-        curl -sS -X POST "$B/api/v1/simulations/snapshots" -H "$json" -d '{"name":"before-the-backup"}' | tee /dev/stderr | jq -r .snapshotId > facts/snapshot
         echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
         cat > read.sh <<'S'
         # what the API answers about history
         for t in first second unknown; do curl -sS "$B/api/v1/transfers/$(<facts/$t)"; echo; curl -sS "$B/api/v1/transfers/$(<facts/$t)/trace"; echo; done
-        curl -sS "$B/api/v1/authorizations/$(<facts/hold)"; echo
         curl -sS "$B/api/v1/transfers?simulationRunId=$(<facts/run1)&limit=100"; echo
         S
         bash read.sh > facts/history.jsonl; cp read.sh facts/
@@ -102,7 +103,7 @@ jobs:
         echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
         echo "--- resolve the UNKNOWN transfer"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/transfers/$(<facts/unknown)/resolve"
         curl -sS "$B/api/v1/transfers/$(<facts/unknown)/trace"; echo
-        echo "--- capture and void the old hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-later' -d '{"amount":"10.00","finalCapture":false}'
+        echo "--- the old hold"; curl -sS -w ' %{http_code}\n' "$B/api/v1/authorizations/$(<facts/hold)"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-later' -d '{"amount":"10.00","finalCapture":false}'
         curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/void" -H 'Idempotency-Key: drill-void'
         echo "--- the clock past the expiry of the hold"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/clock/advance" -H "$json" -d '{"advanceBy":"PT200H"}'; curl -sS "$B/api/v1/authorizations/$(<facts/hold)"; echo
         echo "--- the old key again, and a new payment"
