@@ -5,6 +5,7 @@ import { ApiClientError } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import type { AdvanceClockRequest, ConnectionMode } from "@/api/types";
 import { useToast } from "@/components/shared/Toast";
+import { keepControlDenial } from "@/lib/clockControl";
 import { cn } from "@/lib/utils";
 import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 import {
@@ -19,9 +20,13 @@ const QUICK_JUMPS: { label: string; advanceBy: string }[] = [
   { label: "+24h", advanceBy: "PT24H" },
 ];
 
+const CONTROL_DISABLED =
+  "Virtual clock mutation is disabled in this environment (finsim.simulation.control-enabled=false).";
+
 interface VirtualClockWidgetProps {
   mode: ConnectionMode;
   apiBaseUrl: string;
+  operatorToken?: string;
   /** Whether the mode, the server and its run are still those of the render that gave it. */
   isCurrentScope?: () => boolean;
 }
@@ -29,6 +34,7 @@ interface VirtualClockWidgetProps {
 export function VirtualClockWidget({
   mode: propMode,
   apiBaseUrl: propBaseUrl,
+  operatorToken,
   isCurrentScope = () => true,
 }: VirtualClockWidgetProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode, propBaseUrl);
@@ -39,22 +45,24 @@ export function VirtualClockWidget({
   const [inputKind, setInputKind] = useState<"advanceBy" | "advanceTo">("advanceBy");
   const [customValue, setCustomValue] = useState("PT1H");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [guardLockedOverride, setGuardLockedOverride] = useState(false);
+  // A refusal that the clock says nothing about, such as one of the operator guard.
+  const [isAccessDenied, setIsAccessDenied] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  const clockKey = ["clock", mode, apiBaseUrl];
   const clockQuery = useQuery({
-    queryKey: ["clock", mode, apiBaseUrl],
+    queryKey: clockKey,
     queryFn: () => api.getClock(),
     refetchInterval: mode === "live" ? 15_000 : false,
     retry: false,
   });
 
   useEffect(() => {
-    setGuardLockedOverride(false);
+    setIsAccessDenied(false);
     setErrorMsg(null);
-  }, [mode, apiBaseUrl]);
+  }, [mode, apiBaseUrl, operatorToken]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,7 +90,7 @@ export function VirtualClockWidget({
 
   const advanceMutation = useMutation({
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ isCurrentScope }),
+    onMutate: () => ({ isCurrentScope, clockKey }),
     mutationFn: (req: AdvanceClockRequest) => api.advanceClock(req),
     onSuccess: (res, _req, context) => {
       queryClient.invalidateQueries();
@@ -97,27 +105,22 @@ export function VirtualClockWidget({
         "info",
       );
     },
-    onError: (err, _req, context) => {
+    onError: async (err, _req, context) => {
+      const isControlDenial =
+        context !== undefined && (await keepControlDenial(queryClient, context.clockKey, err));
       if (!context?.isCurrentScope()) return;
-      if (err instanceof ApiClientError) {
-        if (err.status === 403 || err.code === "SIMULATION_CONTROL_DISABLED") {
-          setGuardLockedOverride(true);
-          setErrorMsg(
-            "Virtual clock mutation is disabled in this environment (finsim.simulation.control-enabled=false).",
-          );
-          queryClient.invalidateQueries({ queryKey: ["clock"] });
-          return;
-        }
-        setErrorMsg(err.message);
+      if (isControlDenial) {
+        setErrorMsg(CONTROL_DISABLED);
         return;
       }
+      if (err instanceof ApiClientError && err.status === 403) setIsAccessDenied(true);
       setErrorMsg(err instanceof Error ? err.message : "Failed to advance virtual clock.");
     },
   });
 
   const clock = clockQuery.data;
-  const isReadOnlyProd =
-    mode === "live" && (guardLockedOverride || (clock !== undefined && !clock.controlEnabled));
+  const isControlDisabled = mode === "live" && clock?.controlEnabled === false;
+  const isReadOnlyProd = isControlDisabled || (mode === "live" && isAccessDenied);
   const isOffline = mode === "live" && clockQuery.isError;
   const canMutate = Boolean(clock) && !isReadOnlyProd && !isOffline && !advanceMutation.isPending;
 
@@ -254,7 +257,7 @@ export function VirtualClockWidget({
             </div>
           </div>
 
-          {isReadOnlyProd && (
+          {isControlDisabled && (
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
               Time advance is locked because{" "}
               <code className="font-mono">finsim.simulation.control-enabled=false</code>. Read-only
@@ -348,7 +351,7 @@ export function VirtualClockWidget({
               </button>
             </div>
 
-            {errorMsg && (
+            {errorMsg && (errorMsg !== CONTROL_DISABLED || isControlDisabled) && (
               <p
                 role="alert"
                 className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"

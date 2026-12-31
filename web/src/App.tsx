@@ -619,6 +619,7 @@ function AppShell({
             <VirtualClockWidget
               mode={mode}
               apiBaseUrl={apiBaseUrl}
+              operatorToken={operatorToken}
               isCurrentScope={isCurrentScope}
             />
 

@@ -24,6 +24,8 @@ interface Answer {
 export class FakeSimulation {
   status: SimulationStatus = { activeRunId: "run-1", lifecycleStatus: "ACTIVE", draining: false };
   statusIsDown = false;
+  controlEnabled = true;
+  clockIsDown = false;
   /** The requests that changed something, such as `POST /api/v1/transfers/tx-1/resolve`. */
   readonly changes: string[] = [];
   private readonly transfers = new Map<string, TransferResponse>();
@@ -122,8 +124,12 @@ export class FakeSimulation {
       case "POST /api/v1/faults":
         return { status: 409, json: { code: "SIMULATION_BUSY", message: "The simulation is busy" } };
       case "GET /api/v1/clock":
-        return ok({ virtualNow: START, baseline: START, pendingEvents: 0, controlEnabled: true });
+        if (this.clockIsDown) return { status: 503, json: {} };
+        return ok({ virtualNow: START, baseline: START, pendingEvents: 0, controlEnabled: this.controlEnabled });
       case "POST /api/v1/clock/advance":
+        if (!this.controlEnabled) {
+          return { status: 403, json: { code: "SIMULATION_CONTROL_DISABLED", message: "Simulation control is disabled" } };
+        }
         return ok({ previousVirtualTime: START, virtualNow: "2026-01-01T01:00:00Z", drainedEvents: 0 });
       case "GET /api/v1/transfers": {
         const items = [...this.transfers.values()].filter(
