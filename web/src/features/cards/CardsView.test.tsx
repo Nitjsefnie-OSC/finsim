@@ -117,6 +117,7 @@ describe("the Cards view in Demo Mode (#213)", () => {
     await user.click(screen.getAllByRole("button", { name: "Cards" })[0]);
 
     await screen.findByText("CAPTURED");
+    await waitFor(() => expect(timeline()).toHaveLength(3));
     expect(screen.queryByText(/blocked/)).toBeNull();
     expect(timeline().map(([, ...cells]) => cells)).toEqual([
       ["Authorized USD 100.00", "1,000.00", "100.00", "900.00"],
@@ -139,6 +140,8 @@ describe("the Cards view in Demo Mode (#213)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Resolve Transfer" })).toBeNull());
     await user.click(screen.getAllByRole("button", { name: "Cards" })[0]);
     await screen.findByText("EXPIRED");
+    // The timeline also waits for the settled capture, which is read on its own.
+    await waitFor(() => expect(timeline()).toHaveLength(4));
     const [, , resolved, expired] = timeline();
     expect(resolved[1]).toContain("resolved, COMPLETED");
     expect(expired[1]).toBe("Expired, released USD 60.00");
