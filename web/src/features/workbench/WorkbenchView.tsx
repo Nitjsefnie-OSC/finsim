@@ -31,6 +31,7 @@ import {
 import { FaultBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { resolveMutationKey, useResolving } from "@/features/traces/useResolving";
 import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { PresetPreview } from "@/features/workbench/PresetPreview";
 import {
@@ -97,6 +98,10 @@ interface WorkbenchViewProps {
   networkId: string;
   activeTransfer: TransferResponse | null;
   onTransferCreated: (tx: TransferResponse) => void;
+  /** Takes the result of a Resolve that ended after this view was left. */
+  onLeftResolve?: (tx: TransferResponse) => void;
+  /** Takes the failure of one, and one that must not replace the error of a newer request. */
+  onLeftResolveError?: (transactionId: string, error: unknown) => void;
   onOpenLiveAuth?: () => void;
   scopeEpoch?: number;
 }
@@ -106,6 +111,8 @@ export function WorkbenchView({
   networkId,
   activeTransfer,
   onTransferCreated,
+  onLeftResolve,
+  onLeftResolveError,
   onOpenLiveAuth,
   scopeEpoch = 0,
 }: WorkbenchViewProps) {
@@ -472,22 +479,48 @@ export function WorkbenchView({
     },
   });
 
+  // A newer transfer can become the active one while a Resolve runs, and a newer request can fail.
+  const activeTransferId = useRef(activeTransfer?.transactionId);
+  const latestError = useRef(errorState);
+  useLayoutEffect(() => {
+    activeTransferId.current = activeTransfer?.transactionId;
+    latestError.current = errorState;
+  }, [activeTransfer, errorState]);
+  const resolveScope = { mode, apiBaseUrl, networkId, scopeEpoch };
+  const resolving = useResolving(resolveScope, activeTransfer?.transactionId);
   const resolveMutation = useMutation({
+    mutationKey: resolveMutationKey(resolveScope),
     networkMode: mutationNetworkMode(mode),
-    onMutate: () => ({ isSameScope: captureScope() }),
-    mutationFn: (txId: string) => api.resolveTransfer(txId),
-    onSuccess: (tx, _txId, context) => {
-      if (!context?.isSameScope()) {
+    onMutate: ({ id }: { id: string }) => {
+      const isSameScope = captureScope();
+      return {
+        isStillShown: () => isSameScope() && activeTransferId.current === id,
+        traceKey: ["trace", mode, apiBaseUrl, id],
+        shownError: errorState,
+        onLeftResolve,
+        onLeftResolveError,
+      };
+    },
+    mutationFn: ({ id }: { id: string }) => api.resolveTransfer(id),
+    onSuccess: (tx, _variables, context) => {
+      if (!context?.isStillShown()) {
         queryClient.invalidateQueries({ queryKey: ["transfers"] });
+        queryClient.invalidateQueries({ queryKey: context?.traceKey });
+        context?.onLeftResolve?.(tx);
         return;
       }
-      setErrorState(null);
+      // An error that came later belongs to a newer request.
+      setErrorState((shown) => (shown === context.shownError ? null : shown));
       onTransferCreated(tx);
       refreshAll();
       showToast(...resolveOutcome(tx));
     },
-    onError: (err, _txId, context) => {
-      if (!context?.isSameScope()) return;
+    onError: (err, { id }, context) => {
+      const newerError = latestError.current !== null && latestError.current !== context?.shownError;
+      if (!context?.isStillShown() || newerError) {
+        context?.onLeftResolveError?.(id, err);
+        return;
+      }
       handleMutationError(err, "Resolve failed");
     },
   });
@@ -1037,8 +1070,8 @@ export function WorkbenchView({
           mode={mode}
           transfer={activeTransfer}
           traceQuery={traceQuery}
-          onResolve={(id) => resolveMutation.mutate(id)}
-          resolving={resolveMutation.isPending}
+          onResolve={(id) => resolveMutation.mutate({ id })}
+          resolving={resolving}
         />
       ) : (
         <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-800">

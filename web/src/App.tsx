@@ -22,7 +22,9 @@ import {
   setStoredOperatorToken,
 } from "@/api/client";
 import {
+  formatMutationError,
   INITIAL_READ_ONLY_GUARD_STATE,
+  isOperatorGuardError,
   type ReadOnlyGuardState,
   reduceReadOnlyGuardState,
   subscribeApiAuthEvents,
@@ -38,6 +40,8 @@ import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
+import { resolveOutcome } from "@/lib/resolveOutcome";
+import { PUBLIC_SITE_URL } from "@/lib/siteUrl";
 import {
   buildCockpitSearch,
   type CockpitTabId,
@@ -45,10 +49,6 @@ import {
 } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
 import { getDemoSession, hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
-
-const PUBLIC_SITE_URL = (
-  import.meta.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech"
-).replace(/\/+$/, "");
 
 type TabId = CockpitTabId;
 
@@ -254,6 +254,25 @@ function AppShell({
   };
   const openTransferInScope = (tx: TransferResponse) => {
     if (isCurrentScope()) openTransfer(tx);
+  };
+  const activeTransferIdRef = useRef(activeTransfer?.transactionId);
+  useLayoutEffect(() => {
+    activeTransferIdRef.current = activeTransfer?.transactionId;
+  }, [activeTransfer]);
+  // A Resolve can end after its view was left. The view that is open now shows the same transfer.
+  const finishLeftResolve = (tx: TransferResponse) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== tx.transactionId) return;
+    upsertTransfer(tx);
+    queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
+    showToast(...resolveOutcome(tx));
+  };
+  const failLeftResolve = (transactionId: string, error: unknown) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== transactionId) return;
+    const reason = formatMutationError(error, "Resolve failed", Boolean(getStoredOperatorToken()));
+    showToast(
+      `Could not resolve transfer ${transactionId}: ${reason}`,
+      isOperatorGuardError(error) ? "warning" : "error",
+    );
   };
 
   useEffect(() => {
@@ -648,6 +667,8 @@ function AppShell({
               networkId={networkId}
               activeTransfer={activeTransfer}
               onTransferCreated={upsertTransferInScope}
+              onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
             />
@@ -659,6 +680,9 @@ function AppShell({
               selected={activeTransfer}
               onSelect={openTransferInScope}
               onUpdate={openTransferInScope}
+              onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
+              scopeEpoch={scopeEpoch}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />

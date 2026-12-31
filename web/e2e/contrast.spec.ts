@@ -19,6 +19,34 @@ const SCANS: { name: string; open: (page: Page) => Promise<void> }[] = [
     },
   },
   {
+    name: "Traces with a payment that was resolved",
+    open: async (page) => {
+      await losePayment(page);
+      await page.getByRole("button", { name: "Resolve Transfer" }).click();
+      await page.getByRole("button", { name: "Traces", exact: true }).click();
+      await expect(page.getByRole("region", { name: "How UNKNOWN was resolved" })).toBeVisible();
+      await toastsGone(page);
+    },
+  },
+  {
+    name: "Traces with a payment that was refunded",
+    open: async (page) => {
+      await visit(page, "/?tab=faults");
+      await page.getByLabel("Target Institution").selectOption("bank-b");
+      await page.getByLabel("Fault Type").selectOption("TIMEOUT");
+      await page.getByLabel("Workflow Stage (optional)").selectOption("CREDIT");
+      await page.getByLabel("Delivery Behavior").selectOption("RESPONSE_LOST_AFTER_PROCESSING");
+      await page.getByRole("button", { name: "Inject Fault Rule" }).click();
+      await page.getByRole("button", { name: "Workbench", exact: true }).click();
+      await page.locator("#tx-to-acc").fill("ACC-CLOSED");
+      await page.getByRole("button", { name: "Send Transfer" }).click();
+      await page.getByRole("button", { name: "Resolve Transfer" }).click();
+      await page.getByRole("button", { name: "Traces", exact: true }).click();
+      await expect(page.getByText("so the debit was reversed.")).toBeVisible();
+      await toastsGone(page);
+    },
+  },
+  {
     name: "Fault Rules with a rule",
     open: async (page) => {
       await visit(page, "/?tab=workbench");

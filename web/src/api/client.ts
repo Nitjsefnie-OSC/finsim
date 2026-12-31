@@ -10,6 +10,7 @@ import {
   networkShape,
   type ResponseShape,
   traceShape,
+  transferOf,
   transferPageShape,
   transferShape,
 } from "./responseShapes";
@@ -467,7 +468,7 @@ export function createFinSimApi(
         ? wrapDemoChange(() => demoEngine.resolveTransfer(transactionId))
         : requestJson<TransferResponse>(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/resolve`,
-            transferShape,
+            transferOf(transactionId),
             { method: "POST" },
           );
     },
