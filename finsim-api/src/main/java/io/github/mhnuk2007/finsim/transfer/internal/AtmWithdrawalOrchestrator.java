@@ -255,20 +255,24 @@ public class AtmWithdrawalOrchestrator {
     persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStateChange(
-          transactionId,
-          "accepted",
-          TransferState.CREATED,
-          TransferState.ACCEPTED,
-          clock.instant());
-      traceRecorder.recordStateChange(
-          transactionId,
-          "WITHDRAWAL_REQUESTED",
-          TransferState.ACCEPTED,
-          TransferState.IN_PROGRESS,
-          clock.instant());
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStateChange(
+                transactionId,
+                "accepted",
+                TransferState.CREATED,
+                TransferState.ACCEPTED,
+                clock.instant());
+            traceRecorder.recordStateChange(
+                transactionId,
+                "WITHDRAWAL_REQUESTED",
+                TransferState.ACCEPTED,
+                TransferState.IN_PROGRESS,
+                clock.instant());
+          });
     }
 
     // Step 1: Debit issuing bank account
@@ -1359,11 +1363,19 @@ public class AtmWithdrawalOrchestrator {
     persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStage(transactionId, "validate_routing", now);
-      traceRecorder.recordStateChange(
-          transactionId, "validate_routing", TransferState.CREATED, TransferState.REJECTED, now);
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStage(transactionId, "validate_routing", now);
+            traceRecorder.recordStateChange(
+                transactionId,
+                "validate_routing",
+                TransferState.CREATED,
+                TransferState.REJECTED,
+                now);
+          });
     }
     return transfer;
   }
