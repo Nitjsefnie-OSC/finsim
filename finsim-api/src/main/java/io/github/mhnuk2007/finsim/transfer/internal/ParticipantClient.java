@@ -3,8 +3,10 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
+import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
 import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
+import io.github.mhnuk2007.finsim.core.ReasonCode;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
@@ -134,16 +136,17 @@ public class ParticipantClient {
       String reasonCode,
       String participantReference,
       String errorMessage,
-      @JsonInclude(JsonInclude.Include.NON_NULL) String storeId) {
+      @JsonInclude(JsonInclude.Include.NON_NULL) String storeId,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Emitter emittedBy) {
 
     public PaymentCallOutcome(
         CallStatus status, String reasonCode, String participantReference, String errorMessage) {
-      this(status, reasonCode, participantReference, errorMessage, null);
+      this(status, reasonCode, participantReference, errorMessage, null, null);
     }
 
     private PaymentCallOutcome from(HttpHeaders headers) {
       return new PaymentCallOutcome(
-          status, reasonCode, participantReference, errorMessage, storeIdIn(headers));
+          status, reasonCode, participantReference, errorMessage, storeIdIn(headers), emittedBy);
     }
 
     public static PaymentCallOutcome completed(String participantReference) {
@@ -152,6 +155,17 @@ public class ParticipantClient {
 
     public static PaymentCallOutcome rejected(String reasonCode, String message) {
       return new PaymentCallOutcome(CallStatus.REJECTED, reasonCode, null, message);
+    }
+
+    /** FinSim itself refused the address of the participant, which never got the request. */
+    public static PaymentCallOutcome notSent(String message) {
+      return new PaymentCallOutcome(
+          CallStatus.REJECTED,
+          ReasonCode.ROUTING_ERROR.code(),
+          null,
+          message,
+          null,
+          Emitter.FINSIM);
     }
 
     public static PaymentCallOutcome timedOut(String message) {
@@ -299,7 +313,7 @@ public class ParticipantClient {
           };
       return outcome.from(reply.getHeaders());
     } catch (SecurityException ex) {
-      return PaymentCallOutcome.rejected("ROUTING_ERROR", ex.getMessage());
+      return PaymentCallOutcome.notSent(ex.getMessage());
     } catch (ResourceAccessException ex) {
       // Timeout, connection failure, or unresolvable host -> UNKNOWN outcome
       return PaymentCallOutcome.timedOut(ex.getMessage());

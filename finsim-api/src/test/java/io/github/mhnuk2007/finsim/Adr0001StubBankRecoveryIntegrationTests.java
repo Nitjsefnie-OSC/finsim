@@ -882,28 +882,32 @@ class Adr0001StubBankRecoveryIntegrationTests {
 
   @ParameterizedTest
   @CsvSource({
-    "false, false, store-a-1",
-    "false, false, ",
-    "false, true, store-a-1",
-    "true, false, store-a-1",
-    "true, true, "
+    "false, false, store-a-1, AC04",
+    "false, false, , AC04",
+    "false, true, store-a-1, AC04",
+    "true, false, store-a-1, AC04",
+    "true, true, , AC04",
+    "false, false, store-a-1, ROUTING_ERROR",
+    "false, true, , ROUTING_ERROR",
+    "true, false, store-a-1, ROUTING_ERROR",
+    "true, true, , ROUTING_ERROR"
   })
-  void aRejectedCompensationIsNeverSentAgain(boolean statusQuery, boolean atOnce, String storeId)
-      throws Exception {
+  void aRejectedCompensationIsNeverSentAgain(
+      boolean statusQuery, boolean atOnce, String storeId, String reasonCode) throws Exception {
     bankA.storeId = storeId;
     String bankId = statusQuery ? bankAId : registerBankWithoutStatusQuery();
     atm.cash = new BigDecimal("80.00");
     if (!atOnce) {
       addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
     }
-    bankA.rejectsCredits = true;
+    bankA.creditRejection = reasonCode;
     String id = startUnknownWithdrawal(bankId);
     if (!atOnce) {
       postResolve(id);
     }
 
     // The bank would take the credit now, and the one sent again would get no answer.
-    bankA.rejectsCredits = false;
+    bankA.creditRejection = null;
     addFault(bankId, "TIMEOUT", "COMPENSATE_UNFULFILLED", LOST_REPLY, 1);
     bankA.healthRequests.set(0);
     for (int attempt = 0; attempt < 3; attempt++) {
@@ -912,7 +916,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
       assertThat(result.path("pendingAction").asText()).isEqualTo("COMPENSATE_UNFULFILLED");
       assertThat(result.path("needsManualReview").asBoolean()).isTrue();
       assertThat(result.path("stageHistory").toString())
-          .contains("[reasonCode=AC04] Issuing bank rejected compensating credit");
+          .contains("COMPENSATING_CREDIT_REJECTED")
+          .contains("[reasonCode=" + reasonCode + "] Issuing bank rejected compensating credit");
     }
 
     assertThat(bankA.postKeys)
@@ -920,7 +925,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(bankA.healthRequests).hasValue(0);
     assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("800.00");
     AtmWithdrawalEntity withdrawal = withdrawalRepository.findById(id).orElseThrow();
-    assertThat(withdrawal.getReasonCode()).isEqualTo("AC04");
+    assertThat(withdrawal.getReasonCode()).isEqualTo(reasonCode);
     assertThat(withdrawal.getDispensedAmount()).isEqualByComparingTo("80.00");
     assertThat(withdrawal.getUnfulfilledAmount()).isEqualByComparingTo("120.00");
   }
@@ -1275,7 +1280,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private volatile StatusReply nextReply;
     // Several IDs, separated by "|", are sent as several headers.
     private volatile String storeId;
-    private volatile boolean rejectsCredits;
+    private volatile String creditRejection;
     // 0 closes the connection without an answer.
     private volatile int healthStatus = 200;
     private final AtomicInteger healthRequests = new AtomicInteger();
@@ -1382,7 +1387,12 @@ class Adr0001StubBankRecoveryIntegrationTests {
         BigDecimal amt =
             new BigDecimal((String) ((Map<String, Object>) body.get("money")).get("amount"));
 
-        if ("ACC-CLOSED".equals(acc) || (rejectsCredits && "CREDIT".equals(dir))) {
+        String rejection = creditRejection;
+        if (rejection != null && "CREDIT".equals(dir)) {
+          writeJson(exchange, 422, Map.of("code", rejection, "message", "Credit refused"));
+          return;
+        }
+        if ("ACC-CLOSED".equals(acc)) {
           writeJson(exchange, 422, Map.of("code", "AC04", "message", "Account is closed"));
           return;
         }

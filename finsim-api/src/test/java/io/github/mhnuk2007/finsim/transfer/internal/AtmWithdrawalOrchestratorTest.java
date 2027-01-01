@@ -17,6 +17,7 @@ import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.Provenance;
+import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
@@ -469,13 +470,34 @@ class AtmWithdrawalOrchestratorTest {
     withdrawal.recordOutcome(
         "PARTIALLY_DISPENSED", new BigDecimal("80.00"), new BigDecimal("120.00"), null, NOW);
     when(participantClient.applyLeg(any(), any(), any()))
-        .thenReturn(
-            ParticipantClient.PaymentCallOutcome.rejected("ROUTING_ERROR", "Address not allowed"))
+        .thenReturn(ParticipantClient.PaymentCallOutcome.notSent("Address not allowed"))
         .thenReturn(ParticipantClient.PaymentCallOutcome.completed("adj-120"));
 
     assertThat(orchestrator.resolve(transfer, withdrawal).isNeedsManualReview()).isTrue();
     assertThat(orchestrator.resolve(transfer, withdrawal).getState())
         .isEqualTo(TransferState.COMPLETED);
+  }
+
+  @Test
+  @DisplayName("A rejection that an earlier version saved counts as the bank's, whatever its code")
+  void aRejectionOfAnEarlierVersionStopsTheCompensation() {
+    String txId = "tx-atm-563-earlier";
+    Transfer transfer = unknownAtmTransfer(txId, PendingAction.COMPENSATE_UNFULFILLED, "200.00");
+    transfer.recordStage(
+        "compensate_unfulfilled",
+        StageOutcome.FAILED,
+        "[reasonCode=ROUTING_ERROR] Issuing bank rejected compensating credit (Refused)",
+        NOW);
+    AtmWithdrawalEntity withdrawal =
+        AtmWithdrawalEntity.initiate(txId, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+    withdrawal.recordOutcome(
+        "PARTIALLY_DISPENSED", new BigDecimal("80.00"), new BigDecimal("120.00"), null, NOW);
+
+    Transfer resolved = orchestrator.resolve(transfer, withdrawal);
+
+    assertThat(resolved.getState()).isEqualTo(TransferState.UNKNOWN);
+    assertThat(resolved.isNeedsManualReview()).isTrue();
+    verify(participantClient, never()).applyLeg(any(), any(), any());
   }
 
   private static Transfer unknownAtmTransfer(

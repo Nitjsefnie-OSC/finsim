@@ -9,7 +9,6 @@ import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.PostingDirection;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
-import io.github.mhnuk2007.finsim.core.StageEntry;
 import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
@@ -61,6 +60,8 @@ public class AtmWithdrawalOrchestrator {
 
   private static final Logger log = LoggerFactory.getLogger(AtmWithdrawalOrchestrator.class);
   private static final String ATM_TERMINAL_ACCOUNT = "TERMINAL";
+  private static final String COMPENSATION_REJECTED = "COMPENSATING_CREDIT_REJECTED";
+  private static final String COMPENSATION_NOT_SENT = "COMPENSATING_CREDIT_NOT_SENT";
 
   private final Registry registry;
   private final ParticipantClient participantClient;
@@ -1008,18 +1009,18 @@ public class AtmWithdrawalOrchestrator {
   }
 
   /**
-   * Whether the history has a rejection of the compensation, which {@link
-   * #handleCompensationOutcome} saves with its reason code. A {@code ROUTING_ERROR} is FinSim's own
-   * refusal to call the bank's address, so the bank never got that credit.
+   * Whether the bank has rejected the compensation. {@link #handleCompensationOutcome} saves that
+   * as a stage of its own, and FinSim's own refusal to call the bank as another one. Earlier
+   * versions saved both alike, so each of their rejections counts as the bank's.
    */
   private static boolean bankRejectedCompensation(Transfer transfer) {
     return transfer.getStageHistory().stream()
-        .filter(entry -> "compensate_unfulfilled".equals(entry.stage()) && entry.details() != null)
-        .map(StageEntry::details)
         .anyMatch(
-            details ->
-                details.startsWith("[reasonCode=")
-                    && !details.startsWith("[reasonCode=" + ReasonCode.ROUTING_ERROR.code() + "]"));
+            entry ->
+                COMPENSATION_REJECTED.equals(entry.stage())
+                    || ("compensate_unfulfilled".equals(entry.stage())
+                        && entry.details() != null
+                        && entry.details().startsWith("[reasonCode=")));
   }
 
   /** Empty if the credit may go out, or {@code null} with the transfer saved as still UNKNOWN. */
@@ -1133,23 +1134,23 @@ public class AtmWithdrawalOrchestrator {
             outcome.reasonCode() != null && !outcome.reasonCode().isBlank()
                 ? outcome.reasonCode()
                 : "AC04";
+        boolean notSent = outcome.emittedBy() == Emitter.FINSIM;
+        String stage = notSent ? COMPENSATION_NOT_SENT : COMPENSATION_REJECTED;
         String msg =
-            "[reasonCode="
-                + rejectReason
-                + "] Issuing bank rejected compensating credit ("
-                + outcome.errorMessage()
-                + ")";
+            "[reasonCode=%s] %s (%s)"
+                .formatted(
+                    rejectReason,
+                    notSent
+                        ? "Compensating credit not sent to the issuing bank"
+                        : "Issuing bank rejected compensating credit",
+                    outcome.errorMessage());
         if (prev == TransferState.UNKNOWN) {
           transfer.updateResolutionStatus(
               PendingAction.COMPENSATE_UNFULFILLED, true, clock.instant());
-          transfer.recordStage("compensate_unfulfilled", StageOutcome.FAILED, msg, clock.instant());
+          transfer.recordStage(stage, StageOutcome.FAILED, msg, clock.instant());
         } else {
           transfer.markUnknown(
-              "compensate_unfulfilled",
-              PendingAction.COMPENSATE_UNFULFILLED,
-              true,
-              msg,
-              clock.instant());
+              stage, PendingAction.COMPENSATE_UNFULFILLED, true, msg, clock.instant());
         }
         persistTransfer(
             transfer,

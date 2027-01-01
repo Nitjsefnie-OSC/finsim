@@ -10,6 +10,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.CallStatus;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
@@ -257,6 +258,7 @@ class ParticipantClientTest {
 
     assertThat(outcome.status()).isEqualTo(CallStatus.REJECTED);
     assertThat(outcome.reasonCode()).isEqualTo("ROUTING_ERROR");
+    assertThat(outcome.emittedBy()).isEqualTo(Emitter.FINSIM);
     assertThat(outcome.errorMessage()).contains("link-local or metadata address is not allowed");
     // Verify no HTTP call was dispatched to mockServer
     mockServer.verify();
