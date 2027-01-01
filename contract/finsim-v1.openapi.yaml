@@ -294,10 +294,14 @@ paths:
       description: |
         Starts a transfer between two institutions on a network. The same `Idempotency-Key`
         with the same body replays the original transfer, and clients should inspect the
-        returned state. Two `409` cases are distinct: a different body returns
+        returned state. Three `409` cases are distinct: a different body returns
         `409 IDEMPOTENCY_CONFLICT`, while a matching replay of a transfer that is `UNKNOWN`
         or stale `IN_PROGRESS` returns `409 RECONCILIATION_REQUIRED` until the transfer is
-        resolved through `POST /api/v1/transfers/{transactionId}/resolve`.
+        resolved through `POST /api/v1/transfers/{transactionId}/resolve`. A payment that
+        another request changed while it ran returns `409 CONCURRENT_MODIFICATION`, which
+        does not establish its outcome. Retrieve the original transfer where possible. Retry an
+        identical request only with the original key in the same simulation run: after a reset
+        or a restore the same key starts a new payment, so verify the original outcome first.
       parameters:
         - name: networkId
           in: path
@@ -333,7 +337,12 @@ paths:
             (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
             transfer `UNKNOWN` or stale `IN_PROGRESS` and reconciliation is
             required first (`RECONCILIATION_REQUIRED`). Keep the original key
-            and resolve the original transfer before retrying.
+            and resolve the original transfer before retrying. Or another
+            request, such as a resolve, changed the transfer while this one ran
+            (`CONCURRENT_MODIFICATION`): the payment may have been made. Retry the
+            identical request only with the original key in the same simulation run.
+            If the active run has changed, verify the original outcome before
+            submitting another payment.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -377,7 +386,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          $ref: "#/components/responses/IdempotencyConflict"
+          description: >-
+            The Idempotency-Key was used with a different request body
+            (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
+            withdrawal `UNKNOWN` and it must be resolved first
+            (`RECONCILIATION_REQUIRED`). Or another request, such as a resolve,
+            changed the withdrawal while this one ran (`CONCURRENT_MODIFICATION`):
+            cash may have been dispensed. Retry the identical request only with the
+            original key in the same simulation run. If the active run has changed,
+            verify the original outcome before submitting another withdrawal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/atm/withdrawals/{transactionId}:
     get:
@@ -428,7 +448,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Conflicting physical dispense outcome reported (ATM_CONFLICTING_OUTCOME).
+          description: >-
+            Conflicting physical dispense outcome reported (`ATM_CONFLICTING_OUTCOME`), or
+            another request changed the withdrawal while this one ran
+            (`CONCURRENT_MODIFICATION`): retrieve the withdrawal before sending the
+            confirmation again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -530,7 +554,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or a concurrent state modification occurred.
+          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or another request changed it while this one ran (`CONCURRENT_MODIFICATION`). Retrieve the transfer before calling `resolve` again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1831,7 +1855,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, CONCURRENT_MODIFICATION, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
         stage: { type: [string, "null"] }
         emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }

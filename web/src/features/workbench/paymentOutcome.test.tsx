@@ -209,6 +209,7 @@ describe("a failed submission (#303)", () => {
     ["a proxy with a 4xx", new ApiClientError(408, "HTTP_408", "Request Timeout")],
     ["an unreadable success", new ApiClientError(201, "INVALID_RESPONSE", "Not a transfer")],
     ["an unresolved payment with this key", refusal(409, "RECONCILIATION_REQUIRED")],
+    ["a payment that another request changed", refusal(409, "CONCURRENT_MODIFICATION")],
   ])("keeps its key and hides Resolve of another payment after %s", async (_what, error) => {
     const sent: string[] = [];
     const fail = async (_networkId: string, idempotencyKey: string) => {

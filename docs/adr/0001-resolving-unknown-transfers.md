@@ -54,6 +54,7 @@ For each `resolve` call, FinSim queries the status of each leg with `GET /finsim
 - `PaymentLegRequest` gains an optional field `reversalOf` (transaction id being reversed). Institutions may use it for display or reconciliation; it does not change idempotency rules.
 - `Transfer` gains `pendingAction` (`NONE`, `RETRY_CREDIT`, `REVERSE_DEBIT`) and `needsManualReview` (boolean), populated while the state is `UNKNOWN`.
 - `FINSIM_TIMEOUT` is added as a FinSim-specific reason code (not an ISO 20022 code), documented as such.
+- `resolve` can claim a stale `IN_PROGRESS` transfer whose first request still runs. That request then ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment.
 - Participants **must** honor idempotency: the same key with the same body returns the original result. `finsim verify` checks this.
 
 ## Alternatives considered
