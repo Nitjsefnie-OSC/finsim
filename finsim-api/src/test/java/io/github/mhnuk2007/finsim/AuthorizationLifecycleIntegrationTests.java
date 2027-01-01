@@ -307,9 +307,9 @@ class AuthorizationLifecycleIntegrationTests {
         .containsExactly(captureId);
 
     assertThat(post(AUTHORIZATIONS + "/" + id + "/capture", "capture-002", "{}").statusCode())
-        .isEqualTo(404);
+        .isEqualTo(409);
     assertThat(post(AUTHORIZATIONS + "/" + id + "/void", "void-00001", "").statusCode())
-        .isEqualTo(404);
+        .isEqualTo(409);
     assertThat(get(AUTHORIZATIONS + "/" + id).body()).isEqualTo(answer.body());
     assertThat(balance().reservedBalance()).isZero();
     assertThat(get(AUTHORIZATIONS + "/unknown").statusCode()).isEqualTo(404);
