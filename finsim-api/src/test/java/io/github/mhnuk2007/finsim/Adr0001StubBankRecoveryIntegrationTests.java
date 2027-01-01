@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -47,6 +48,7 @@ import org.springframework.context.annotation.Import;
 class Adr0001StubBankRecoveryIntegrationTests {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String LOST_REPLY = "RESPONSE_LOST_AFTER_PROCESSING";
 
   @Value("${local.server.port}")
   int port;
@@ -60,8 +62,10 @@ class Adr0001StubBankRecoveryIntegrationTests {
   private final List<String> orderedStatusCalls = Collections.synchronizedList(new ArrayList<>());
   private StubBank bankA;
   private StubBank bankB;
+  private StubBank atm;
   private String bankAId;
   private String bankBId;
+  private String atmId;
   private String networkId;
 
   @BeforeEach
@@ -71,14 +75,18 @@ class Adr0001StubBankRecoveryIntegrationTests {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     bankAId = "stub-bank-a-" + suffix;
     bankBId = "stub-bank-b-" + suffix;
+    atmId = "stub-atm-" + suffix;
     networkId = "adr0001-net-" + suffix;
 
     bankA = new StubBank("bank-a", Map.of("ACC-1", new BigDecimal("1000.00")), orderedStatusCalls);
     bankB = new StubBank("bank-b", Map.of("ACC-2", new BigDecimal("500.00")), orderedStatusCalls);
 
+    atm = new StubBank("atm", Map.of(), orderedStatusCalls);
+
     registerInstitution(bankAId, "Stub Bank A", bankA.baseUrl());
     registerInstitution(bankBId, "Stub Bank B", bankB.baseUrl());
-    createNetwork(networkId, List.of(bankAId, bankBId));
+    registerInstitution(atmId, "Stub ATM", atm.baseUrl(), "ATM", "CASH_DISPENSE", "STATUS_QUERY");
+    createNetwork(networkId, List.of(bankAId, bankBId, atmId));
   }
 
   @AfterEach
@@ -89,6 +97,9 @@ class Adr0001StubBankRecoveryIntegrationTests {
     }
     if (bankB != null) {
       bankB.close();
+    }
+    if (atm != null) {
+      atm.close();
     }
   }
 
@@ -566,6 +577,193 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(bankB.postKeys).isEmpty();
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "DEBIT, store-2",
+        "DEBIT, NULL",
+        "DEBIT, two words",
+        "ATM_DISPENSE, store-2",
+        "ATM_DISPENSE, NULL",
+        "ATM_DISPENSE, two words",
+        "COMPENSATE_UNFULFILLED, store-2",
+        "COMPENSATE_UNFULFILLED, NULL",
+        "COMPENSATE_UNFULFILLED, two words"
+      },
+      nullValues = "NULL")
+  void aReplacedStoreNeverDecidesAWithdrawal(String stage, String newStoreId) throws Exception {
+    StubBank target = stage.equals("ATM_DISPENSE") ? atm : bankA;
+    nameStoresOfAWithdrawal();
+    atm.cash = new BigDecimal("80.00");
+    addFault(target == atm ? atmId : bankAId, "TIMEOUT", stage, LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+
+    Runnable bringBackTheOldStore =
+        target.replaceStore(newStoreId, Map.of("ACC-1", new BigDecimal("1000.00")));
+    String pendingAction =
+        switch (stage) {
+          case "DEBIT" -> "NONE";
+          case "ATM_DISPENSE" -> "QUERY_DISPENSE";
+          default -> stage;
+        };
+    assertManualReview(
+        id,
+        pendingAction,
+        target == atm ? "atm-1" : "store-a-1",
+        "store-2".equals(newStoreId) ? newStoreId : "without a usable ID");
+    assertThat(target.postKeys).isEmpty();
+    if (stage.equals("DEBIT")) {
+      assertThat(atm.postKeys).isEmpty();
+    } else if (target == atm) {
+      assertThat(bankA.postKeys).containsExactly(id + "-debit");
+    }
+
+    bringBackTheOldStore.run();
+    // Without the debit's reply the ATM was never asked for cash, so all of it goes back.
+    boolean paidOut = !stage.equals("DEBIT");
+    assertWithdrawal(
+        postResolve(id), paidOut ? "COMPLETED" : "REJECTED", paidOut ? "920.00" : "1000.00");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "ATM_DISPENSE", "COMPENSATE_UNFULFILLED"})
+  void aWithdrawalLegMissingFromTheSameStoreWasNeverReceived(String stage) throws Exception {
+    nameStoresOfAWithdrawal();
+    atm.cash = new BigDecimal("80.00");
+    addFault(
+        stage.equals("ATM_DISPENSE") ? atmId : bankAId, "TIMEOUT", stage, "BEFORE_PROCESSING", 1);
+    String id = startUnknownWithdrawal(bankAId);
+
+    boolean paidOut = stage.equals("COMPENSATE_UNFULFILLED");
+    assertWithdrawal(
+        postResolve(id), paidOut ? "COMPLETED" : "REJECTED", paidOut ? "920.00" : "1000.00");
+  }
+
+  @Test
+  void aDispenseThatAnotherStoreReportsCounts() throws Exception {
+    nameStoresOfAWithdrawal();
+    atm.cash = new BigDecimal("80.00");
+    addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+
+    atm.storeId = "store-2";
+
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+  }
+
+  @Test
+  void theFirstIdOfAnAtmDoesNotProveThatItNeverPaid() throws Exception {
+    addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+
+    atm.replaceStore("store-2", Map.of());
+
+    assertManualReview(id, "QUERY_DISPENSE", "without a usable ID", "store-2");
+    assertThat(bankA.postKeys).containsExactly(id + "-debit");
+  }
+
+  @Test
+  void aConfirmationSettlesTheWithdrawalOfAReplacedAtm() throws Exception {
+    nameStoresOfAWithdrawal();
+    atm.cash = new BigDecimal("80.00");
+    addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+    atm.replaceStore("store-2", Map.of());
+    assertManualReview(id, "QUERY_DISPENSE", "atm-1", "store-2");
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      assertThat(confirm80Of200(id).statusCode()).isEqualTo(200);
+      assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+      assertThat(bankA.creditCount()).isEqualTo(1);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aBankThatLostTheDebitDoesNotPayItBack(boolean atmReplacedToo) throws Exception {
+    nameStoresOfAWithdrawal();
+    atm.cash = new BigDecimal("80.00");
+    addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+    Runnable bringBackTheOldBank =
+        bankA.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+    if (atmReplacedToo) {
+      atm.replaceStore("store-3", Map.of());
+      assertManualReview(id, "QUERY_DISPENSE", "atm-1", "store-3");
+      assertThat(confirm80Of200(id).statusCode()).isEqualTo(200);
+    }
+
+    assertManualReview(id, "COMPENSATE_UNFULFILLED", "store-a-1", "store-2");
+    assertThat(bankA.postKeys).isEmpty();
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("1000.00");
+
+    bringBackTheOldBank.run();
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+  }
+
+  @Test
+  void aBankWithoutStatusQueryStillGetsItsFirstCompensation() throws Exception {
+    String bankId = bankAId + "-plain";
+    registerInstitution(
+        bankId, "Plain Bank", bankA.baseUrl(), "BANK", "ACCOUNT_DEBIT", "ACCOUNT_CREDIT");
+    addMember(networkId, bankId);
+    atm.cash = new BigDecimal("80.00");
+    addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankId);
+
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+    assertThat(orderedStatusCalls).containsExactly("atm:DISPENSE:200");
+  }
+
+  private void nameStoresOfAWithdrawal() {
+    bankA.storeId = "store-a-1";
+    atm.storeId = "atm-1";
+  }
+
+  private String startUnknownWithdrawal(String bankId) throws Exception {
+    HttpResponse<String> created =
+        post(
+            "/api/v1/networks/" + networkId + "/atm/withdrawals",
+            """
+            {
+              "from": { "institutionId": "%s", "accountReference": "ACC-1" },
+              "terminalId": "%s",
+              "money": { "amount": "200.00", "currency": "USD" },
+              "reference": "STORE-ID"
+            }
+            """
+                .formatted(bankId, atmId));
+    assertThat(created.statusCode()).isEqualTo(201);
+    JsonNode withdrawal = MAPPER.readTree(created.body());
+    assertThat(withdrawal.path("state").asText()).isEqualTo("UNKNOWN");
+    return withdrawal.path("transactionId").asText();
+  }
+
+  private HttpResponse<String> confirm80Of200(String id) throws Exception {
+    return post(
+        "/api/v1/atm/withdrawals/" + id + "/confirmations",
+        MAPPER.writeValueAsString(
+            StubBank.dispense(atmId, id, new BigDecimal("200.00"), new BigDecimal("80.00"))));
+  }
+
+  private HttpResponse<String> post(String path, String json) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", "key-563-" + UUID.randomUUID())
+            .POST(BodyPublishers.ofString(json))
+            .build(),
+        BodyHandlers.ofString());
+  }
+
+  private void assertWithdrawal(HttpResponse<String> resolved, String state, String balance)
+      throws Exception {
+    JsonNode result = MAPPER.readTree(resolved.body());
+    assertThat(result.path("state").asText()).isEqualTo(state);
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo(balance);
+  }
+
   /** Resolves twice: FinSim decides nothing, and the last stage and the trace name both stores. */
   private void assertManualReview(String id, String pendingAction, String before, String now)
       throws Exception {
@@ -608,17 +806,24 @@ class Adr0001StubBankRecoveryIntegrationTests {
   }
 
   private void registerInstitution(String id, String name, String baseUrl) throws Exception {
+    registerInstitution(
+        id, name, baseUrl, "BANK", "ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY");
+  }
+
+  private void registerInstitution(
+      String id, String name, String baseUrl, String type, String... capabilities)
+      throws Exception {
     String json =
         """
         {
           "id": "%s",
           "name": "%s",
-          "type": "BANK",
+          "type": "%s",
           "baseUrl": "%s",
-          "capabilities": ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"]
+          "capabilities": ["%s"]
         }
         """
-            .formatted(id, name, baseUrl);
+            .formatted(id, name, type, baseUrl, String.join("\", \"", capabilities));
     HttpResponse<String> res =
         http.send(
             HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/institutions"))
@@ -649,17 +854,21 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(res.statusCode()).isEqualTo(201);
 
     for (String member : members) {
-      HttpResponse<String> mRes =
-          http.send(
-              HttpRequest.newBuilder(
-                      URI.create(
-                          "http://localhost:" + port + "/api/v1/networks/" + netId + "/members"))
-                  .header("Content-Type", "application/json")
-                  .POST(BodyPublishers.ofString("{\"institutionId\":\"" + member + "\"}"))
-                  .build(),
-              BodyHandlers.ofString());
-      assertThat(mRes.statusCode()).isEqualTo(200);
+      addMember(netId, member);
     }
+  }
+
+  private void addMember(String netId, String member) throws Exception {
+    HttpResponse<String> res =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create(
+                        "http://localhost:" + port + "/api/v1/networks/" + netId + "/members"))
+                .header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString("{\"institutionId\":\"" + member + "\"}"))
+                .build(),
+            BodyHandlers.ofString());
+    assertThat(res.statusCode()).isEqualTo(200);
   }
 
   private void addFault(String target, String type, String stage, String behavior, int times)
@@ -741,6 +950,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private long seq;
     private volatile StatusReply nextReply;
     private volatile String storeId;
+    // What an ATM pays out at most.
+    private volatile BigDecimal cash = new BigDecimal("1000.00");
     private volatile Runnable afterNextMissingLeg = () -> {};
     // Count attempts before idempotency replay can hide a duplicate POST.
     private final List<String> postKeys = Collections.synchronizedList(new ArrayList<>());
@@ -752,6 +963,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
       this.accounts.putAll(initial);
       this.server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
       this.server.createContext("/finsim/v1/payments", this::handlePayments);
+      this.server.createContext("/finsim/v1/atm/dispenses", this::handleDispenses);
       this.server.createContext(
           "/finsim/v1/institution/health",
           exchange -> writeJson(exchange, 200, Map.of("status", "UP")));
@@ -902,6 +1114,47 @@ class Adr0001StubBankRecoveryIntegrationTests {
         return;
       }
       writeJson(exchange, 404, Map.of("code", "NOT_FOUND", "message", "missing"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized void handleDispenses(HttpExchange exchange) throws IOException {
+      if ("POST".equals(exchange.getRequestMethod())) {
+        postKeys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+        Map<String, Object> body =
+            MAPPER.readValue(exchange.getRequestBody().readAllBytes(), Map.class);
+        String txId = (String) body.get("transactionId");
+        BigDecimal asked =
+            new BigDecimal((String) ((Map<String, Object>) body.get("money")).get("amount"));
+        Map<String, Object> dispense =
+            dispense((String) body.get("terminalId"), txId, asked, asked.min(cash));
+        legs.put(txId + ":DISPENSE", dispense);
+        writeJson(exchange, 201, dispense);
+        return;
+      }
+      String path = exchange.getRequestURI().getPath();
+      Map<String, Object> dispense =
+          legs.get(path.substring("/finsim/v1/atm/dispenses/".length()) + ":DISPENSE");
+      orderedStatusCalls.add(alias + ":DISPENSE:" + (dispense != null ? 200 : 404));
+      if (dispense == null) {
+        writeJson(exchange, 404, Map.of("code", "LEG_NOT_FOUND", "message", "missing"));
+      } else {
+        writeJson(exchange, 200, dispense);
+      }
+    }
+
+    static Map<String, Object> dispense(
+        String terminalId, String txId, BigDecimal asked, BigDecimal paid) {
+      Map<String, Object> dispense = new HashMap<>();
+      dispense.put("eventType", "DISPENSE_STATUS_CONFIRMED");
+      dispense.put("terminalId", terminalId);
+      dispense.put("transactionId", txId);
+      dispense.put("currency", "USD");
+      dispense.put("requestedAmount", asked.toPlainString());
+      dispense.put("dispensedAmount", paid.toPlainString());
+      dispense.put("unfulfilledAmount", asked.subtract(paid).toPlainString());
+      dispense.put("status", paid.compareTo(asked) < 0 ? "PARTIALLY_DISPENSED" : "DISPENSED");
+      dispense.put("provenance", "SYNTHETIC");
+      return dispense;
     }
 
     private void writeJson(HttpExchange exchange, int status, Map<String, Object> body)

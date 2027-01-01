@@ -329,7 +329,7 @@ public class ParticipantClient {
     }
   }
 
-  /** A leg is missing from another store than the one in use before the debit. */
+  /** A leg or dispense is missing from another store than the one in use before the debit. */
   static final class ReplacedStoreException extends RestClientException {
     ReplacedStoreException(String expected, String actual) {
       super(
@@ -427,13 +427,17 @@ public class ParticipantClient {
       }
       ParticipantErrorPayload error = paymentError(ex);
       if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
-        String storeId = storeIdIn(ex.getResponseHeaders());
-        if (expectedStoreId != null && !expectedStoreId.equals(storeId)) {
-          throw new ReplacedStoreException(expectedStoreId, storeId);
-        }
+        requireStore(expectedStoreId, ex);
         return Optional.empty();
       }
       throw new IndeterminateLegException("Participant 404 without a valid LEG_NOT_FOUND error");
+    }
+  }
+
+  private static void requireStore(String expected, RestClientResponseException reply) {
+    String storeId = storeIdIn(reply.getResponseHeaders());
+    if (expected != null && !expected.equals(storeId)) {
+      throw new ReplacedStoreException(expected, storeId);
     }
   }
 
@@ -519,6 +523,12 @@ public class ParticipantClient {
    */
   public Optional<AtmDispenseResponsePayload> queryAtmDispenseStatus(
       String baseUrl, String transactionId) {
+    return queryAtmDispenseStatus(baseUrl, transactionId, null);
+  }
+
+  /** As above, and a dispense counts as absent only in the store {@code expectedStoreId}. */
+  public Optional<AtmDispenseResponsePayload> queryAtmDispenseStatus(
+      String baseUrl, String transactionId, String expectedStoreId) {
     String url = normalizeUrl(baseUrl) + "/finsim/v1/atm/dispenses/" + transactionId;
     validateTargetSafety(url);
     try {
@@ -537,6 +547,7 @@ public class ParticipantClient {
       }
       ParticipantErrorPayload error = paymentError(ex);
       if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
+        requireStore(expectedStoreId, ex);
         return Optional.empty();
       }
       throw new IndeterminateAtmStatusException(

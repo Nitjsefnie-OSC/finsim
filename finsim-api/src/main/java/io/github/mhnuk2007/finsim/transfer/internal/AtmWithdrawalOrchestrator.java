@@ -62,6 +62,7 @@ public class AtmWithdrawalOrchestrator {
 
   private final Registry registry;
   private final ParticipantClient participantClient;
+  private final ParticipantStores stores;
   private final TransferPersistenceHelper persistenceHelper;
   private final OwnedCalls ownedCalls;
   private final AtmWithdrawalRepository withdrawalRepository;
@@ -85,6 +86,7 @@ public class AtmWithdrawalOrchestrator {
       SimulationRunContext runContext) {
     this.registry = registry;
     this.participantClient = participantClient;
+    this.stores = new ParticipantStores(participantClient, persistenceHelper);
     this.persistenceHelper = persistenceHelper;
     this.ownedCalls = ownedCalls;
     this.withdrawalRepository = withdrawalRepository;
@@ -214,6 +216,10 @@ public class AtmWithdrawalOrchestrator {
           ex.getMessage());
     }
 
+    // Ask for the stores before the withdrawal exists, so that its age does not include the answer.
+    String bankStoreId = stores.storeId(fromInst);
+    String atmStoreId = stores.storeId(atmInst);
+
     Instant now = clock.instant();
     Transfer transfer =
         Transfer.create(
@@ -227,6 +233,7 @@ public class AtmWithdrawalOrchestrator {
             now);
     transfer.accept("accepted", clock.instant());
     transfer.startProcessing("WITHDRAWAL_REQUESTED", clock.instant());
+    transfer.recordStoreIds(bankStoreId, atmStoreId);
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
@@ -408,7 +415,7 @@ public class AtmWithdrawalOrchestrator {
     }
 
     if (transfer.getPendingAction() == PendingAction.COMPENSATE_UNFULFILLED) {
-      return resolvePendingCompensation(transfer, withdrawal, fromInst);
+      return resolvePendingCompensation(transfer, withdrawal, fromInst, true);
     }
 
     if (transfer.getPendingAction() == PendingAction.QUERY_DISPENSE) {
@@ -420,14 +427,8 @@ public class AtmWithdrawalOrchestrator {
       traceRecorder.recordStage(transfer.getId(), "query_debit", clock.instant());
     }
     Optional<LegResponsePayload> debitOpt =
-        queryPaymentLegSafe(transfer.getId(), "query_debit", fromInst, transfer.getId(), "DEBIT");
+        queryPaymentLegSafe(transfer, "query_debit", fromInst, transfer.getId(), "DEBIT");
     if (debitOpt == null) {
-      transfer.recordStage(
-          "query_debit",
-          StageOutcome.UNKNOWN,
-          "Debit status query failed or timed out; remains UNKNOWN",
-          clock.instant());
-      persistTransfer(transfer);
       return transfer;
     }
     if (debitOpt.isEmpty() || "REJECTED".equalsIgnoreCase(debitOpt.get().status())) {
@@ -491,8 +492,9 @@ public class AtmWithdrawalOrchestrator {
     }
     Optional<AtmDispenseResponsePayload> atmStatusOpt;
     try {
-      atmStatusOpt = queryAtmStatusWithFault(transfer.getId(), atmInst);
+      atmStatusOpt = queryAtmStatusWithFault(transfer, atmInst);
     } catch (Exception ex) {
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
       transfer.recordStage(
           "query_dispense",
           StageOutcome.UNKNOWN,
@@ -502,8 +504,8 @@ public class AtmWithdrawalOrchestrator {
       return transfer;
     }
 
-    // ADR 0002 safety rule: ATM 404 proves dispense never arrived -> never re-send dispense;
-    // compensate full amount!
+    // ADR 0002 safety rule: a 404 from the store of before the debit proves that the dispense never
+    // arrived -> never re-send dispense; compensate full amount!
     if (atmStatusOpt.isEmpty()) {
       BigDecimal requested = withdrawal.getRequestedAmount();
       withdrawal.recordOutcome(
@@ -523,8 +525,7 @@ public class AtmWithdrawalOrchestrator {
             withdrawalRepository.save(withdrawal);
             recordStage(transfer.getId(), "DISPENSE_STATUS_CONFIRMED");
           });
-      return dispatchCompensationCredit(
-          transfer, withdrawal, fromInst, requested, false, ReasonCode.FINSIM_TIMEOUT.code());
+      return resolvePendingCompensation(transfer, withdrawal, fromInst, false);
     }
 
     AtmDispenseResponsePayload payload = atmStatusOpt.get();
@@ -868,6 +869,9 @@ public class AtmWithdrawalOrchestrator {
       return transfer;
     }
     persistBeforeCompensation(transfer, outcome);
+    if (transfer.getState() == TransferState.UNKNOWN) {
+      return resolvePendingCompensation(transfer, withdrawal, fromInst, false);
+    }
 
     boolean completeOnCompensation = validated.status() == AtmDispenseStatus.PARTIALLY_DISPENSED;
     String effectiveReason =
@@ -914,25 +918,29 @@ public class AtmWithdrawalOrchestrator {
         transfer, withdrawal, creditOutcome, completeWhenCredited, failureReasonCode);
   }
 
+  /**
+   * Asks the bank for the compensation before it is sent, also the first time. It names no debit
+   * that a new store could miss, so a bank that lost the debit would pay it out. Only a bank
+   * without {@code STATUS_QUERY} gets the first one unasked.
+   */
   private Transfer resolvePendingCompensation(
-      Transfer transfer, AtmWithdrawalEntity withdrawal, Institution fromInst) {
+      Transfer transfer,
+      AtmWithdrawalEntity withdrawal,
+      Institution fromInst,
+      boolean mayHaveBeenSent) {
     if (traceRecorder != null) {
       traceRecorder.recordStage(transfer.getId(), "compensate_unfulfilled", clock.instant());
     }
     Optional<LegResponsePayload> creditOpt =
-        queryPaymentLegSafe(
-            transfer.getId(),
-            "compensate_unfulfilled",
-            fromInst,
-            withdrawal.getAdjustmentTransactionId(),
-            "CREDIT");
+        mayHaveBeenSent || fromInst.capabilities().contains(Capability.STATUS_QUERY)
+            ? queryPaymentLegSafe(
+                transfer,
+                "compensate_unfulfilled",
+                fromInst,
+                withdrawal.getAdjustmentTransactionId(),
+                "CREDIT")
+            : Optional.empty();
     if (creditOpt == null) {
-      transfer.recordStage(
-          "compensate_unfulfilled",
-          StageOutcome.UNKNOWN,
-          "Status query for compensating credit failed; remains UNKNOWN",
-          clock.instant());
-      persistTransfer(transfer);
       return transfer;
     }
 
@@ -1102,13 +1110,15 @@ public class AtmWithdrawalOrchestrator {
         && existing.getUnfulfilledAmount().compareTo(incoming.unfulfilledAmount()) != 0;
   }
 
+  /** Returns {@code null} after a failure, with the transfer saved as still UNKNOWN. */
   private Optional<LegResponsePayload> queryPaymentLegSafe(
-      String transferId, String stage, Institution inst, String legTxId, String direction) {
+      Transfer transfer, String stage, Institution inst, String legTxId, String direction) {
+    String transferId = transfer.getId();
     long start = System.currentTimeMillis();
     Instant callAt = clock.instant();
     try {
       Optional<LegResponsePayload> result =
-          participantClient.queryLegStatus(inst.baseUrl(), legTxId, direction);
+          stores.queryLeg(inst, legTxId, direction, transfer.getSourceStoreId());
       if (traceRecorder != null) {
         traceRecorder.recordOutboundCall(
             transferId,
@@ -1131,12 +1141,21 @@ public class AtmWithdrawalOrchestrator {
             System.currentTimeMillis() - start,
             callAt);
       }
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
+      transfer.recordStage(
+          stage,
+          StageOutcome.UNKNOWN,
+          "Status query failed; remains UNKNOWN: " + ex.getMessage(),
+          clock.instant());
+      persistTransfer(transfer);
       return null;
     }
   }
 
   private Optional<AtmDispenseResponsePayload> queryAtmStatusWithFault(
-      String transactionId, Institution atmInst) {
+      Transfer transfer, Institution atmInst) {
+    String transactionId = transfer.getId();
+    String storeId = transfer.getDestinationStoreId();
     long start = System.currentTimeMillis();
     Instant callAt = clock.instant();
     if (faultService != null) {
@@ -1146,7 +1165,7 @@ public class AtmWithdrawalOrchestrator {
         if (decision.faultType() == FaultType.TIMEOUT) {
           if (decision.behavior() == FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING) {
             try {
-              participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+              stores.queryDispense(atmInst, transactionId, storeId);
             } catch (RuntimeException ex) {
               log.debug("RESPONSE_LOST_AFTER_PROCESSING query error: {}", ex.getMessage());
             }
@@ -1169,8 +1188,7 @@ public class AtmWithdrawalOrchestrator {
           Instant firstCallAt = clock.instant();
           Optional<AtmDispenseResponsePayload> firstResult;
           try {
-            firstResult =
-                participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+            firstResult = stores.queryDispense(atmInst, transactionId, storeId);
           } catch (RuntimeException ex) {
             if (traceRecorder != null) {
               traceRecorder.recordOutboundCall(
@@ -1201,7 +1219,7 @@ public class AtmWithdrawalOrchestrator {
     }
     Optional<AtmDispenseResponsePayload> result;
     try {
-      result = participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+      result = stores.queryDispense(atmInst, transactionId, storeId);
     } catch (RuntimeException ex) {
       if (traceRecorder != null) {
         traceRecorder.recordOutboundCall(

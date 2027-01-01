@@ -129,7 +129,10 @@ When `pendingAction` is `REVERSE_DEBIT`, resolution queries the **source** at `G
 
 - **For a bank:** create a random ID together with the store and keep it there. A restart on the same data keeps the ID, and instances that share the store send the same one. A store in memory gets a new ID on each start.
 - **After a restore:** a backup holds the ID of the store it was made from, but not the payments since then. Write a new random ID into the restored store before the bank answers its first request.
+- **If the store can change while the bank runs:** read the ID together with the answer, under one lock or in one transaction. A `404` from the new store under the old ID would count as proof.
 - **Before the debit,** FinSim saves the last ID it heard from each of the two banks with the transfer, and never changes it there. If it has heard nothing from a bank since the API started, it asks for the bank's health first. Without an answer it takes the ID saved with the bank's last payment.
+
+An ATM names the store of its dispense records in the same way. In this section "bank" includes the ATM, and "leg" includes its dispense.
 
 During `resolve`, a leg that the bank reports counts in any store. What `404 LEG_NOT_FOUND` means depends on the saved ID and on the one in the reply:
 
@@ -140,16 +143,17 @@ During `resolve`, a leg that the bank reports counts in any store. What `404 LEG
 | none | none, and the bank has never sent one | The leg was never received, as for every bank without store IDs |
 | none | an ID, or none although the bank has sent one before | Manual review: nobody knows whether this store got the debit |
 
-A header that is sent twice, or that holds a comma, is invalid. In a manual review the transfer stays `UNKNOWN` with `needsManualReview: true` and its pending action, FinSim sends nothing, and the trace names both stores. If the original store comes back, `resolve` can finish the transfer.
+A header that is sent twice, or that holds a comma, is invalid. In a manual review the transfer stays `UNKNOWN` with `needsManualReview: true` and its pending action, FinSim sends nothing, and the trace names both stores. If the original store comes back, `resolve` can finish the transfer. For a replaced ATM, the [confirmation](adr/0002-atm-participant-and-partial-dispense.md#7-replaced-stores) of what it physically paid out does so too.
 
 Some limits remain:
 
 - If a bank gets a new store between its last reply and the debit, FinSim saved the old ID. A debit that never arrived then needs a manual review too.
-- If a bank gets a new store after the lookup and before FinSim sends the leg again, the new store applies a credit once. It refuses a refund whose debit it does not know.
+- If a bank gets a new store after the lookup and before FinSim sends the leg again, the new store applies a credit once. It refuses a refund whose debit it does not know. The compensation of an ATM withdrawal names no debit, so the new store pays it out.
+- If an ATM answers the withdrawal at once, FinSim sends the compensation without asking the bank first. A bank that got a new store in the moments since the debit pays it out, and so does a bank that does not declare `STATUS_QUERY`.
 - Transfers from before `V22`, and those of a bank that sent its first ID later, have no saved ID.
 - The same ID shows that the store is the same. It does not show that a delayed original request cannot arrive after the lookup. The stable idempotency keys cover that case: the bank applies the leg once.
 
-All four sample banks send the header, each with a new ID on every start. `finsim verify` fails a participant that sends an invalid ID, changes it between two replies or leaves it out of some, and passes one that never sends an ID. The ATM flow does not use it yet, neither for the dispense nor for its payment legs.
+All four sample banks send the header, each with a new ID on every start. `finsim verify` fails a participant that sends an invalid ID, changes it between two replies or leaves it out of some, and passes one that never sends an ID. The sample ATM sends the header too, with a new ID on every start and after `POST /sample/cassettes/reset`. `finsim verify` does not check ATMs.
 
 ## Versioning
 

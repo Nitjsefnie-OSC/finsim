@@ -52,7 +52,7 @@ A bank that lost its store answers `404` for a leg that it had applied. Taken as
 - A leg that is found counts in any store, since it is the bank's own record. The trace shows the ID of each reply.
 - FinSim asks a bank for its ID only when it has heard nothing from it since the API started, outside any database transaction. A late reply of an earlier store does not replace the ID from a later call.
 
-A matching ID proves that the store is the same, not that a delayed original request can no longer arrive ([discussion 397](https://github.com/mhnuk2007/finsim/discussions/397)). Stable keys and the bank's idempotency cover that case, as before. The ATM flow of [ADR 0002](0002-atm-participant-and-partial-dispense.md) does not use store IDs yet. [Store ID](../contract-v1.md#store-id) lists the other limits.
+A matching ID proves that the store is the same, not that a delayed original request can no longer arrive ([discussion 397](https://github.com/mhnuk2007/finsim/discussions/397)). Stable keys and the bank's idempotency cover that case, as before. [ADR 0002](0002-atm-participant-and-partial-dispense.md#7-replaced-stores) applies the same rule to ATM withdrawals. [Store ID](../contract-v1.md#store-id) lists the other limits.
 
 ### Properties that always hold
 

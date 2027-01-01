@@ -111,6 +111,8 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 
 *(Safety rationale: unlike bank-to-bank `RETRY_CREDIT` in [ADR 0001](0001-resolving-unknown-transfers.md), `/resolve` never re-sends a physical dispense command on ATM `404`, because ejecting cash asynchronously after a customer session timed out creates real-world loss. Instead, `404` on ATM status proves `$0` dispensed and triggers full compensation.)*
 
+*(Every `404` in this table counts only as [Replaced stores](#7-replaced-stores) describes.)*
+
 - **No dispense after a compensation:** a withdrawal follows the [ownership rule of ADR 0001](0001-resolving-unknown-transfers.md#who-may-move-the-money-of-a-transfer). A first request that `/resolve` has overtaken does not send its dispense, also when a simulated delay ends later. While a dispense is under way, `/resolve` does not take the withdrawal over, so it neither asks for the dispense nor compensates it. Once the dispense has been answered or has timed out, the table above applies. Its `404` row takes the ATM's answer as final: a dispense command that reaches the ATM only after that answer, from the network or from another API process, can still pay out cash for a compensated withdrawal. ADR 0001 names both cases. FinSim saves the physical outcome, with `COMPENSATE_UNFULFILLED` as the pending action of an `UNKNOWN` withdrawal, before it sends the compensating `CREDIT`.
 
 - **Trace events:** Record `WITHDRAWAL_REQUESTED`, `DEBIT_COMMITTED`, `DISPENSE_STATUS_CONFIRMED`, and `COMPENSATING_CREDIT_POSTED` via `TransferTraceRecorder` (`STAGE`, `OUTBOUND_CALL`, `FAULT_INJECTED`, `STATE_CHANGE`) tied to `transfers(id)`.
@@ -120,6 +122,18 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 - Seed deterministic ATM fault injection rules via `finsim-sim` covering all 9 required failure scenarios: full dispense, mechanical jam partial dispense, pre-dispense failure, power loss after partial dispense, timeout after full dispense, lost ack after dispense, duplicate dispense confirmation, delayed notification, and cassette depletion.
 - Package the sample ATM participant (`atm-01`, port `9005`) as an independent Docker container in root `docker-compose.yml` (under an optional profile or default Compose stack, as `deploy/docker-compose.yml` was consolidated in [#247](https://github.com/mhnuk2007/finsim/pull/247)).
 - Include the ATM service hostname (`atm-01`) in `finsim.registry.internal-hosts` / `FINSIM_REGISTRY_INTERNAL_HOSTS` (`application-docker.yml`, `docker-compose.prod.yml`, `.env.example`) so `BaseUrlValidator` and `ParticipantClient` permit internal Docker bridge routing when `allow-private-addresses=false`.
+
+### 7. Replaced stores
+
+An ATM that lost its records answers `404` for cash that it paid out, and an issuing bank that lost its records answers `404` for the debit ([#563](https://github.com/mhnuk2007/finsim/issues/563)). Before the debit FinSim saves the [store ID](../contract-v1.md#store-id) of both with the withdrawal, and the rules of [ADR 0001](0001-resolving-unknown-transfers.md#replaced-stores) decide what a `404` proves. If it proves nothing, the withdrawal stays `UNKNOWN` with its pending action and `needsManualReview = true`, and FinSim sends nothing:
+
+| Store that changed | Pending action | What FinSim leaves undone | Way out |
+|---|---|---|---|
+| Bank, debit missing | `NONE` | No `REJECTED` | The old store comes back |
+| ATM, dispense missing | `QUERY_DISPENSE` | No compensation: the cash may be gone | The old store comes back, or the physical outcome is counted and sent to `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` |
+| Bank, compensation missing | `COMPENSATE_UNFULFILLED` | No compensation | The old store comes back |
+
+A dispense that the ATM reports counts in any store. The compensating `CREDIT` has no `reversalOf`, so a bank that no longer knows the debit would still pay it out. For an `UNKNOWN` withdrawal FinSim therefore asks the bank for `{id}-adj` before the first compensation too, unless the bank does not declare `STATUS_QUERY`.
 
 ## Alternatives considered
 
