@@ -10,7 +10,8 @@ import java.util.Optional;
 
 /**
  * Status queries in which a missing leg or dispense counts as never received only in the store from
- * before the debit. Another store makes them fail with {@link ReplacedStoreException}.
+ * before the debit. Another store makes them fail with {@link ReplacedStoreException}, and so does
+ * a participant without store IDs once the run of the payment has ended.
  */
 final class ParticipantStores {
 
@@ -45,15 +46,44 @@ final class ParticipantStores {
         : withoutStoreId(atm, participantClient.queryAtmDispenseStatus(url, transactionId));
   }
 
+  /**
+   * Fails if it is already known that no answer can show the store from before the debit. Together
+   * with {@link #requireStoreOfDebit} these are the rules for a missing leg, for a credit that is
+   * sent without a status query. This one asks nobody, so that the trace has every request.
+   */
+  void requireProvableStore(Institution institution, String storeId) {
+    if (storeId == null) {
+      requireNoStoreId(
+          participantClient.knownStoreId(
+              institution.baseUrl(), () -> persistenceHelper.lastStoreId(institution.id())));
+    }
+  }
+
+  /**
+   * Asks the institution for its store ID now, and fails unless it is the one from before the
+   * debit. An ID that was heard earlier, or none, can be that of a store that has been replaced
+   * since.
+   */
+  void requireStoreOfDebit(Institution institution, String storeId) {
+    participantClient.requireStoreNow(institution.baseUrl(), storeId);
+  }
+
   private <T> Optional<T> withoutStoreId(Institution institution, Optional<T> reply) {
     if (reply.isEmpty()) {
-      // Nobody knows whether the store that has an ID now is the one from before the debit.
-      String storeIdNow = storeId(institution);
-      if (storeIdNow != null) {
-        throw new ReplacedStoreException(null, storeIdNow);
-      }
+      requireNoStoreId(storeId(institution));
     }
     return reply;
+  }
+
+  private void requireNoStoreId(String lastHeard) {
+    // Nobody knows whether the store that has an ID now is the one from before the debit.
+    if (lastHeard != null) {
+      throw new ReplacedStoreException(null, lastHeard);
+    }
+    // The participant may have been replaced with the API, and has no ID that would show it.
+    if (persistenceHelper.inEndedRun()) {
+      throw new ReplacedStoreException();
+    }
   }
 
   /** Only a person can tell what a store that is gone had applied. */

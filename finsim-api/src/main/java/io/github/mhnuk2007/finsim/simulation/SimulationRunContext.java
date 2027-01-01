@@ -106,6 +106,11 @@ public class SimulationRunContext {
     return coordinator.status().activeRunId();
   }
 
+  /** Whether the run bound to the current thread is not the active one any more. */
+  public boolean inEndedRun() {
+    return !activeRunId().equals(coordinator.status().activeRunId());
+  }
+
   /** Null-safe lookup helper falling back to {@link LedgerInvariants#DEFAULT_SIMULATION_RUN_ID}. */
   public static String resolveRunId(SimulationRunContext context) {
     return context != null ? context.activeRunId() : LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;

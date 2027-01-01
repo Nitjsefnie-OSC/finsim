@@ -146,6 +146,8 @@ Restore creates a new run and never rewinds or deletes the source run. `duration
 - `RESET` and `SNAPSHOT_RESTORE`: somebody ended the run on purpose, and its payments are closed history. `simulation_ended_runs` (`V24`) records it in the transaction that makes the new run active.
 - `RECOVERY`: every other run that is not active, also one the server does not know. The process started again, perhaps from a backup on another host, and nobody declared the payments finished. An earlier attempt may have moved money, so the client verifies its outcome before it sends a new request. Runs that ended before `V24` count as this too.
 
+Capture and void of an authorization that only ended runs have give the same answer without the header, naming the newest of these runs.
+
 The header is optional, and without it a request goes to the active run as before. The protection therefore needs clients that keep the run ID together with the idempotency key and send both with every attempt.
 
 All mutating endpoints use the guard from ADR 0003, `finsim.simulation.control-enabled` (`false` by default in `application-prod.yml`), returning `403 SIMULATION_CONTROL_DISABLED` when disabled.

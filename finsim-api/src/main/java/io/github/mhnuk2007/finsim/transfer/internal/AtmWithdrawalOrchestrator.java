@@ -42,6 +42,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCal
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,6 +60,8 @@ public class AtmWithdrawalOrchestrator {
 
   private static final Logger log = LoggerFactory.getLogger(AtmWithdrawalOrchestrator.class);
   private static final String ATM_TERMINAL_ACCOUNT = "TERMINAL";
+  private static final String COMPENSATION_REJECTED = "COMPENSATING_CREDIT_REJECTED";
+  private static final String COMPENSATION_NOT_SENT = "COMPENSATING_CREDIT_NOT_SENT";
 
   private final Registry registry;
   private final ParticipantClient participantClient;
@@ -415,7 +418,7 @@ public class AtmWithdrawalOrchestrator {
     }
 
     if (transfer.getPendingAction() == PendingAction.COMPENSATE_UNFULFILLED) {
-      return resolvePendingCompensation(transfer, withdrawal, fromInst, true);
+      return resolvePendingCompensation(transfer, withdrawal, fromInst);
     }
 
     if (transfer.getPendingAction() == PendingAction.QUERY_DISPENSE) {
@@ -525,7 +528,7 @@ public class AtmWithdrawalOrchestrator {
             withdrawalRepository.save(withdrawal);
             recordStage(transfer.getId(), "DISPENSE_STATUS_CONFIRMED");
           });
-      return resolvePendingCompensation(transfer, withdrawal, fromInst, false);
+      return resolvePendingCompensation(transfer, withdrawal, fromInst);
     }
 
     AtmDispenseResponsePayload payload = atmStatusOpt.get();
@@ -870,7 +873,7 @@ public class AtmWithdrawalOrchestrator {
     }
     persistBeforeCompensation(transfer, outcome);
     if (transfer.getState() == TransferState.UNKNOWN) {
-      return resolvePendingCompensation(transfer, withdrawal, fromInst, false);
+      return resolvePendingCompensation(transfer, withdrawal, fromInst);
     }
 
     boolean completeOnCompensation = validated.status() == AtmDispenseStatus.PARTIALLY_DISPENSED;
@@ -920,26 +923,31 @@ public class AtmWithdrawalOrchestrator {
 
   /**
    * Asks the bank for the compensation before it is sent, also the first time. It names no debit
-   * that a new store could miss, so a bank that lost the debit would pay it out. Only a bank
-   * without {@code STATUS_QUERY} gets the first one unasked.
+   * that a new store could miss, so a bank that lost the debit would pay it out. A bank without
+   * {@code STATUS_QUERY} is asked for its store ID instead, each time. It gets the credit under the
+   * same key again, so the store that already has it does not pay it twice. A credit that the bank
+   * has rejected is never sent again: only the bank's own record of it can still settle the
+   * withdrawal.
    */
   private Transfer resolvePendingCompensation(
-      Transfer transfer,
-      AtmWithdrawalEntity withdrawal,
-      Institution fromInst,
-      boolean mayHaveBeenSent) {
+      Transfer transfer, AtmWithdrawalEntity withdrawal, Institution fromInst) {
     if (traceRecorder != null) {
       traceRecorder.recordStage(transfer.getId(), "compensate_unfulfilled", clock.instant());
     }
-    Optional<LegResponsePayload> creditOpt =
-        mayHaveBeenSent || fromInst.capabilities().contains(Capability.STATUS_QUERY)
-            ? queryPaymentLegSafe(
-                transfer,
-                "compensate_unfulfilled",
-                fromInst,
-                withdrawal.getAdjustmentTransactionId(),
-                "CREDIT")
-            : Optional.empty();
+    boolean rejectedBefore = bankRejectedCompensation(transfer);
+    Optional<LegResponsePayload> creditOpt;
+    if (fromInst.capabilities().contains(Capability.STATUS_QUERY)) {
+      creditOpt =
+          queryPaymentLegSafe(
+              transfer,
+              "compensate_unfulfilled",
+              fromInst,
+              withdrawal.getAdjustmentTransactionId(),
+              "CREDIT");
+    } else {
+      creditOpt =
+          rejectedBefore ? Optional.empty() : checkStoreBeforeUnaskedCredit(transfer, fromInst);
+    }
     if (creditOpt == null) {
       return transfer;
     }
@@ -979,7 +987,18 @@ public class AtmWithdrawalOrchestrator {
       return transfer;
     }
 
-    // 404 on adjustment credit -> resend with exact same adjustmentIdempotencyKey
+    if (rejectedBefore) {
+      transfer.updateResolutionStatus(PendingAction.COMPENSATE_UNFULFILLED, true, clock.instant());
+      transfer.recordStage(
+          "compensate_unfulfilled",
+          StageOutcome.FAILED,
+          "Compensating credit not sent again: the issuing bank has rejected it",
+          clock.instant());
+      persistTransfer(transfer);
+      return transfer;
+    }
+
+    // 404 on adjustment credit, or no status query -> send with exact same adjustmentIdempotencyKey
     return dispatchCompensationCredit(
         transfer,
         withdrawal,
@@ -987,6 +1006,64 @@ public class AtmWithdrawalOrchestrator {
         withdrawal.getUnfulfilledAmount(),
         completeWhenCredited,
         failureReason);
+  }
+
+  /**
+   * Whether the bank has rejected the compensation. {@link #handleCompensationOutcome} saves that
+   * as a stage of its own, and FinSim's own refusal to call the bank as another one. Earlier
+   * versions saved both alike, so each of their rejections counts as the bank's.
+   */
+  private static boolean bankRejectedCompensation(Transfer transfer) {
+    return transfer.getStageHistory().stream()
+        .anyMatch(
+            entry ->
+                COMPENSATION_REJECTED.equals(entry.stage())
+                    || ("compensate_unfulfilled".equals(entry.stage())
+                        && entry.details() != null
+                        && entry.details().startsWith("[reasonCode=")));
+  }
+
+  /** Empty if the credit may go out, or {@code null} with the transfer saved as still UNKNOWN. */
+  private Optional<LegResponsePayload> checkStoreBeforeUnaskedCredit(
+      Transfer transfer, Institution fromInst) {
+    try {
+      stores.requireProvableStore(fromInst, transfer.getSourceStoreId());
+      askForStoreOfDebit(transfer, fromInst);
+      return Optional.empty();
+    } catch (Exception ex) {
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
+      transfer.recordStage(
+          "compensate_unfulfilled",
+          StageOutcome.UNKNOWN,
+          "Compensating credit not sent; remains UNKNOWN: " + ex.getMessage(),
+          clock.instant());
+      persistTransfer(transfer);
+      return null;
+    }
+  }
+
+  private void askForStoreOfDebit(Transfer transfer, Institution fromInst) {
+    String storeId = transfer.getSourceStoreId();
+    long start = System.currentTimeMillis();
+    Instant callAt = clock.instant();
+    Object answer = Collections.singletonMap("storeId", storeId);
+    try {
+      stores.requireStoreOfDebit(fromInst, storeId);
+    } catch (RuntimeException ex) {
+      answer = Map.of("error", String.valueOf(ex.getMessage()));
+      throw ex;
+    } finally {
+      if (traceRecorder != null) {
+        traceRecorder.recordOutboundCall(
+            transfer.getId(),
+            "compensate_unfulfilled",
+            fromInst.id(),
+            Map.of("query", "store ID"),
+            answer,
+            System.currentTimeMillis() - start,
+            callAt);
+      }
+    }
   }
 
   private Transfer handleCompensationOutcome(
@@ -1057,23 +1134,23 @@ public class AtmWithdrawalOrchestrator {
             outcome.reasonCode() != null && !outcome.reasonCode().isBlank()
                 ? outcome.reasonCode()
                 : "AC04";
+        boolean notSent = outcome.emittedBy() == Emitter.FINSIM;
+        String stage = notSent ? COMPENSATION_NOT_SENT : COMPENSATION_REJECTED;
         String msg =
-            "[reasonCode="
-                + rejectReason
-                + "] Issuing bank rejected compensating credit ("
-                + outcome.errorMessage()
-                + ")";
+            "[reasonCode=%s] %s (%s)"
+                .formatted(
+                    rejectReason,
+                    notSent
+                        ? "Compensating credit not sent to the issuing bank"
+                        : "Issuing bank rejected compensating credit",
+                    outcome.errorMessage());
         if (prev == TransferState.UNKNOWN) {
           transfer.updateResolutionStatus(
               PendingAction.COMPENSATE_UNFULFILLED, true, clock.instant());
-          transfer.recordStage("compensate_unfulfilled", StageOutcome.FAILED, msg, clock.instant());
+          transfer.recordStage(stage, StageOutcome.FAILED, msg, clock.instant());
         } else {
           transfer.markUnknown(
-              "compensate_unfulfilled",
-              PendingAction.COMPENSATE_UNFULFILLED,
-              true,
-              msg,
-              clock.instant());
+              stage, PendingAction.COMPENSATE_UNFULFILLED, true, msg, clock.instant());
         }
         persistTransfer(
             transfer,

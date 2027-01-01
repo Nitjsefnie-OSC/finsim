@@ -996,9 +996,11 @@ paths:
 
         An authorization of an ended run stays readable as it was when the run ended. Its
         `simulationRunId` differs from `activeRunId` of `/api/v1/simulations/status` then: it holds
-        no money in the active run, and capture and void answer `404`. An authorization that a
-        snapshot restored has the same ID in several runs. Without `simulationRunId` the active run
-        comes first, then the newest. With it only that run is read.
+        no money in the active run, and capture and void answer `409 SIMULATION_RUN_ENDED`. An
+        authorization that a snapshot restored has the same ID in several runs, and capture and void
+        work on the copy of the active run only. Without `simulationRunId` the active run comes
+        first, then the newest. With it only that run is read. `404` means that no run, or not the
+        one asked for, has the authorization.
       parameters:
         - name: authorizationId
           in: path
@@ -1058,12 +1060,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "404":
-          description: Authorization was not found in this run.
+          description: No run has this authorization.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the run in `FinSim-Simulation-Run` is not active (`SIMULATION_RUN_ENDED`).
+          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the authorization belongs to an ended run or `FinSim-Simulation-Run` names one (`SIMULATION_RUN_ENDED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1105,12 +1107,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "404":
-          description: Authorization was not found in this run.
+          description: No run has this authorization.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the run in `FinSim-Simulation-Run` is not active (`SIMULATION_RUN_ENDED`).
+          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the authorization belongs to an ended run or `FinSim-Simulation-Run` names one (`SIMULATION_RUN_ENDED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

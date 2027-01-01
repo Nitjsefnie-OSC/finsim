@@ -10,6 +10,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.CallStatus;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -256,6 +258,7 @@ class ParticipantClientTest {
 
     assertThat(outcome.status()).isEqualTo(CallStatus.REJECTED);
     assertThat(outcome.reasonCode()).isEqualTo("ROUTING_ERROR");
+    assertThat(outcome.emittedBy()).isEqualTo(Emitter.FINSIM);
     assertThat(outcome.errorMessage()).contains("link-local or metadata address is not allowed");
     // Verify no HTTP call was dispatched to mockServer
     mockServer.verify();
@@ -729,6 +732,26 @@ class ParticipantClientTest {
 
     assertThat(storeId(client, "http://localhost:9001")).isNull();
     assertThat(storeId(client, "http://localhost:9001")).isNull();
+    mockServer.verify();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"two words", "store-1,store-2", ""})
+  void withAnInvalidStoreIdAMissingLegProvesNothing(String invalid) {
+    String dispense = "http://localhost:9005/finsim/v1/atm/dispenses/tx-563";
+    expectMissingLeg(invalid);
+    expectMissing(dispense, invalid);
+    expectHealth(HttpStatus.OK, invalid);
+
+    for (ThrowingCallable lookup :
+        List.<ThrowingCallable>of(
+            () -> client.queryLegStatus("http://localhost:9001", "tx-563", "DEBIT"),
+            () -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-563"),
+            () -> client.requireStoreNow("http://localhost:9001", null))) {
+      assertThatThrownBy(lookup)
+          .isInstanceOf(ParticipantClient.ReplacedStoreException.class)
+          .hasMessageContaining("sent with an invalid ID now");
+    }
     mockServer.verify();
   }
 
