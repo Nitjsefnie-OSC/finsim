@@ -141,6 +141,38 @@ class ExpectedRunIntegrationTests {
     assertRefused(ended, endedBy, runId(), authorizationId);
   }
 
+  @ParameterizedTest
+  @EnumSource(RunEnd.class)
+  @DisplayName(
+      "Issue #563: capture and void of a hold of an ended run are refused without a header")
+  void holdOfAnEndedRunIsClosed(RunEnd endedBy) throws Exception {
+    // The snapshot is older than the hold, so no later run has it.
+    String snapshotId = lifecycle.captureSnapshot("no hold", null).snapshotId();
+    String authorizationId = authorize();
+    String ended = runId();
+    Operation captured =
+        new Operation(
+            AUTHORIZATIONS + "/" + authorizationId + "/capture",
+            "captured-before",
+            "{\"amount\":\"5\"}");
+    assertThat(send(captured, null).statusCode()).isEqualTo(200);
+    switch (endedBy) {
+      case RESET -> lifecycle.resetToBaseline();
+      case SNAPSHOT_RESTORE -> lifecycle.restoreSnapshot(snapshotId);
+      case RECOVERY -> lifecycle.initializeOnStartup();
+    }
+
+    List<Operation> operations = new ArrayList<>(operations(authorizationId).subList(3, 5));
+    // The retry of a capture that was made: its answer is not replayed in another run.
+    operations.add(captured);
+    assertRefused(operations, null, ended, endedBy, runId());
+    // The caller expects the active run, which does not have the hold.
+    assertRefused(operations, runId(), ended, endedBy, runId());
+
+    var unknown = send(new Operation(AUTHORIZATIONS + "/unknown/void", "unknown-hold", ""), null);
+    assertThat(unknown.statusCode()).isEqualTo(404);
+  }
+
   @Test
   @DisplayName("Issue #563: in the active run the header changes nothing")
   void requestForTheActiveRunIsExecutedAndReplayed() throws Exception {
@@ -291,10 +323,16 @@ class ExpectedRunIntegrationTests {
 
   private void assertRefused(String run, RunEnd endedBy, String active, String authorizationId)
       throws Exception {
+    assertRefused(operations(authorizationId), run, run, endedBy, active);
+  }
+
+  private void assertRefused(
+      List<Operation> operations, String header, String run, RunEnd endedBy, String active)
+      throws Exception {
     var before = stored();
     clearInvocations(participant);
-    for (Operation operation : operations(authorizationId)) {
-      var refused = send(operation, run);
+    for (Operation operation : operations) {
+      var refused = send(operation, header);
       assertThat(refused.statusCode()).as(operation.path()).isEqualTo(409);
       assertThat(JsonPath.<Map<String, Object>>read(refused.body(), "$"))
           .as(operation.path())
