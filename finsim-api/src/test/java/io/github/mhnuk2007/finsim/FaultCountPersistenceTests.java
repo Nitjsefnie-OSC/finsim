@@ -2,12 +2,14 @@ package io.github.mhnuk2007.finsim;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
 
 import io.github.mhnuk2007.finsim.core.Transfer;
@@ -36,6 +38,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRespons
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferPersistenceHelper;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -67,6 +70,7 @@ class FaultCountPersistenceTests {
 
   private static final String ATM = "atm-fault-count";
   private static final String ATM_URL = "http://localhost:9015";
+  private static final Duration WAIT = Duration.ofSeconds(30);
 
   @MockitoBean ParticipantClient participantClient;
   @MockitoSpyBean TransferPersistenceHelper persistence;
@@ -246,12 +250,7 @@ class FaultCountPersistenceTests {
   void identicalRuleKeepsItsOwnCount() {
     String fault = register("bank-b", FaultType.TIMEOUT, null, null);
     var saved = faults.snapshotActiveRules();
-    // Without the coordinator, which makes a restore wait for the operations in flight.
-    var direct =
-        new FaultService(
-            rules,
-            Clock.fixed(Instant.parse("2026-12-31T12:00:00Z"), ZoneOffset.UTC),
-            transactions);
+    var direct = withoutCoordinator();
     direct.replaceRules(saved);
     List<Runnable> replacements =
         List.of(
@@ -279,6 +278,57 @@ class FaultCountPersistenceTests {
   }
 
   @Test
+  @DisplayName("An evaluation counts on the rule that replaced the one it chose, and gives it back")
+  void ruleReplacedBeforeTheCountIsReserved() {
+    String fault = register("bank-b", FaultType.TIMEOUT, null, null);
+    var saved = faults.snapshotActiveRules();
+    var direct = withoutCoordinator();
+    UUID chosen = rules.findById(fault).orElseThrow().getInstanceId();
+    beforeTheNextReservation(() -> direct.replaceRules(saved));
+
+    UUID replacement;
+    try (var ignored = direct.trackUses()) {
+      assertThat(direct.evaluateOutboundCall("bank-b").triggered()).isTrue();
+      var row = rules.findById(fault).orElseThrow();
+      replacement = row.getInstanceId();
+      assertThat(row.getRemainingCount()).isZero();
+    }
+
+    assertThat(replacement).isNotEqualTo(chosen);
+    InOrder order = inOrder(rules);
+    order.verify(rules).decrementRemainingCountIfPositive(eq(fault), eq(chosen), any());
+    order.verify(rules).decrementRemainingCountIfPositive(eq(fault), eq(replacement), any());
+    order.verify(rules).incrementRemainingCount(eq(fault), eq(replacement), any());
+    assertThat(remaining(fault)).isEqualTo(1);
+    assertThat(direct.evaluateOutboundCall("bank-b").triggered()).isTrue();
+    assertThat(direct.evaluateOutboundCall("bank-b").triggered()).isFalse();
+  }
+
+  @Test
+  @DisplayName("An evaluation leaves alone a rule of the same ID that no longer applies to it")
+  void ruleReplacedByOneForAnotherBankKeepsItsCount() {
+    String fault = register("bank-b", FaultType.TIMEOUT, null, null);
+    var direct = withoutCoordinator();
+    var elsewhere =
+        new FaultRuleDto(
+            fault,
+            "bank-a",
+            FaultType.TIMEOUT,
+            null,
+            1.0,
+            1,
+            null,
+            null,
+            FaultBehavior.BEFORE_PROCESSING);
+    beforeTheNextReservation(() -> direct.replaceRules(List.of(elsewhere)));
+
+    assertThat(direct.evaluateOutboundCall("bank-b").triggered()).isFalse();
+
+    assertThat(remaining(fault)).isEqualTo(1);
+    assertThat(direct.evaluateOutboundCall("bank-a").triggered()).isTrue();
+  }
+
+  @Test
   @DisplayName("A restore waits for a transfer in flight, whose count comes back before it starts")
   void restoreStartsAfterTheCountIsBack() {
     // A run with an unresolved transfer, as other tests leave one, cannot be captured.
@@ -290,16 +340,14 @@ class FaultCountPersistenceTests {
         TransferState.UNKNOWN,
         () -> {
           restore.set(CompletableFuture.runAsync(() -> lifecycle.restoreSnapshot(snapshot)));
-          while (!lifecycle.status().draining() && !restore.get().isDone()) {
-            Thread.onSpinWait();
-          }
+          await().atMost(WAIT).until(() -> lifecycle.status().draining() || restore.get().isDone());
           assertThat(restore.get()).isNotDone();
           assertThat(rules.findById(fault).orElseThrow().getRemainingCount()).isZero();
         });
     clearInvocations(rules);
 
     assertThatThrownBy(this::transfer).isInstanceOf(DataAccessResourceFailureException.class);
-    restore.get().join();
+    assertThat(restore.get()).succeedsWithin(WAIT);
 
     InOrder order = inOrder(rules);
     order.verify(rules).incrementRemainingCount(eq(fault), any(), any());
@@ -332,14 +380,38 @@ class FaultCountPersistenceTests {
     failTheNextSaveOf(state, () -> {});
   }
 
+  /** Without the coordinator, which makes a restore wait for the operations in flight. */
+  private FaultService withoutCoordinator() {
+    return new FaultService(
+        rules, Clock.fixed(Instant.parse("2026-12-31T12:00:00Z"), ZoneOffset.UTC), transactions);
+  }
+
+  /** {@code meanwhile} commits after the evaluation has read the rules and chosen one. */
+  private void beforeTheNextReservation(Runnable meanwhile) {
+    // The repository is an interface: the spy forwards its calls, so there is no real method.
+    Answer<?> forward = mockingDetails(rules).getMockCreationSettings().getDefaultAnswer();
+    doAnswer(
+            reservation -> {
+              runMeanwhile(meanwhile);
+              return forward.answer(reservation);
+            })
+        .doAnswer(forward)
+        .when(rules)
+        .decrementRemainingCountIfPositive(any(), any(), any());
+  }
+
   /** {@code meanwhile} runs on a thread of its own, outside the transaction of the save. */
   private void failTheNextSaveOf(TransferState state, Runnable meanwhile) {
     onTheNextSaveOf(
         state,
         save -> {
-          CompletableFuture.runAsync(meanwhile).join();
+          runMeanwhile(meanwhile);
           throw new DataAccessResourceFailureException("connection lost");
         });
+  }
+
+  private static void runMeanwhile(Runnable work) {
+    assertThat(CompletableFuture.runAsync(work)).succeedsWithin(WAIT);
   }
 
   private void onTheNextSaveOf(TransferState state, Answer<?> answer) {

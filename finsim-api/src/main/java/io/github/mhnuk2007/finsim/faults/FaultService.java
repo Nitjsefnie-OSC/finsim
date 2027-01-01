@@ -338,17 +338,18 @@ public class FaultService {
     if (result.decision().triggered() && result.updatedRule().isPresent()) {
       FaultRule updated = result.updatedRule().get();
       if (updated.remainingCount() != null) {
-        int updatedRows =
-            repository.decrementRemainingCountIfPositive(updated.faultId(), Instant.now(clock));
-        if (updatedRows == 0) {
-          return Optional.empty();
-        }
         use =
             entities.stream()
                 .filter(rule -> rule.getId().equals(updated.faultId()))
                 .findFirst()
                 .map(rule -> new CountUse(rule.getId(), rule.getInstanceId()))
                 .orElseThrow();
+        int updatedRows =
+            repository.decrementRemainingCountIfPositive(
+                use.faultId(), use.ruleInstanceId(), Instant.now(clock));
+        if (updatedRows == 0) {
+          return Optional.empty();
+        }
       }
     }
 
