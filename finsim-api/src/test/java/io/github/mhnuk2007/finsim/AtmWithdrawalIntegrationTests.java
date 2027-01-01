@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -25,6 +26,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispens
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferPersistenceHelper;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferTraceRecorder;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -37,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,6 +53,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -59,6 +63,7 @@ class AtmWithdrawalIntegrationTests {
   int port;
 
   @MockitoBean ParticipantClient participantClient;
+  @MockitoSpyBean TransferTraceRecorder recorder;
   @Autowired FaultService faultService;
   @Autowired JdbcTemplate jdbc;
   @Autowired SimulationLifecycleService lifecycle;
@@ -595,22 +600,33 @@ class AtmWithdrawalIntegrationTests {
         .thenAnswer(call -> Optional.of(paidOut80Of200(call.getArgument(1))));
     var resolved = new AtomicReference<Map<String, Object>>();
     var txId = new AtomicReference<String>();
-    // The ATM has paid out $80 of $200, and its answer takes longer than a withdrawal may stay
-    // IN_PROGRESS: another client resolves it, which posts the one compensating credit.
     when(participantClient.dispenseCash(eq("http://localhost:9005"), any(), any()))
         .thenAnswer(
-            call -> {
-              String id =
-                  call.<ParticipantClient.AtmDispenseRequestPayload>getArgument(2).transactionId();
+            call ->
+                AtmCallOutcome.completed(
+                    paidOut80Of200(
+                        call.<ParticipantClient.AtmDispenseRequestPayload>getArgument(2)
+                            .transactionId())));
+    // The ATM has paid out $80 of $200. Before its answer is saved, another client resolves the
+    // withdrawal as stale, which posts the one compensating credit.
+    doAnswer(
+            recorded -> {
+              String id = recorded.getArgument(0);
               txId.set(id);
-              jdbc.update(
-                  "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
-                  id);
+              // In another thread, since the recorder is called in a transaction.
+              CompletableFuture.runAsync(
+                      () ->
+                          jdbc.update(
+                              "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
+                              id))
+                  .join();
               assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state"))
                   .isEqualTo("COMPLETED");
               resolved.set(financialEffects(id));
-              return AtmCallOutcome.completed(paidOut80Of200(id));
-            });
+              return recorded.callRealMethod();
+            })
+        .when(recorder)
+        .recordOutboundCall(any(), eq("atm_dispense"), any(), any(), any(), any(), any());
 
     String key = randomKey();
     HttpResponse<String> first = postWithdrawal(key, "atm-01", "200.00");

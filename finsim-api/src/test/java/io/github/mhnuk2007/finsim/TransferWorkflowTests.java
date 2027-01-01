@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -15,6 +16,7 @@ import com.jayway.jsonpath.JsonPath;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferTraceRecorder;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,6 +38,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -44,6 +48,7 @@ class TransferWorkflowTests {
   int port;
 
   @MockitoBean ParticipantClient participantClient;
+  @MockitoSpyBean TransferTraceRecorder recorder;
   @Autowired FaultService faultService;
   @Autowired JdbcTemplate jdbc;
 
@@ -1362,19 +1367,26 @@ class TransferWorkflowTests {
     when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-debit")), any()))
         .thenReturn(PaymentCallOutcome.completed("deb-582"));
     var txId = new AtomicReference<String>();
-    // The credit takes longer than a transfer may stay IN_PROGRESS, and another client resolves it.
     when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-credit")), any()))
-        .thenAnswer(
-            call -> {
-              String id = call.<ParticipantClient.LegRequestPayload>getArgument(2).transactionId();
+        .thenReturn(PaymentCallOutcome.completed("cred-582"));
+    // Before the answer to the credit is saved, another client resolves the transfer as stale.
+    doAnswer(
+            recorded -> {
+              String id = recorded.getArgument(0);
               txId.set(id);
-              jdbc.update(
-                  "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
-                  id);
+              // In another thread, since the recorder is called in a transaction.
+              CompletableFuture.runAsync(
+                      () ->
+                          jdbc.update(
+                              "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
+                              id))
+                  .join();
               assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state"))
                   .isEqualTo("COMPLETED");
-              return PaymentCallOutcome.completed("cred-582");
-            });
+              return recorded.callRealMethod();
+            })
+        .when(recorder)
+        .recordOutboundCall(any(), eq("credit_destination"), any(), any(), any(), any(), any());
 
     HttpResponse<String> first = postTransfer("sandbox", key, payload);
     assertThat(first.statusCode()).isEqualTo(409);

@@ -48,13 +48,30 @@ For each `resolve` call, FinSim queries the status of each leg with `GET /finsim
 2. **`resolve` is idempotent:** calling it repeatedly, or concurrently, never applies a leg twice.
 3. **No terminal state without evidence:** `COMPLETED` and `REJECTED` after a timeout are reached only from a participant's reported status, never from FinSim's assumption.
 4. **Every step is traced:** each status query, re-send, and reversal appears as an event in the transfer's trace.
+5. **One owner:** only the request that owns a transfer moves its money. See below.
+
+### Who may move the money of a transfer
+
+A `resolve` can claim a stale `IN_PROGRESS` transfer whose first request still runs, and two `resolve` calls can work on one transfer at once. The `version` of the transfer decides: each save, claim and renewal raises it, and a request whose version is out of date has lost the transfer ([#585](https://github.com/mhnuk2007/finsim/issues/585)).
+
+- **Postings:** the new state, its journal entries, the withdrawal row and the trace events are saved in one transaction. It writes the transfer first, which locks the row and checks the version. A request that lost the transfer posts nothing.
+- **Calls:** directly before each `DEBIT`, `CREDIT`, reversal, compensation or dispense, and after any simulated delay, a short transaction checks the version, raises it and renews `updated_at`. A request that lost the transfer sends nothing.
+- **A call under way:** the API process marks the transfer before that renewal and removes the mark when the call has returned. Until then `resolve` leaves the transfer alone, however short `finsim.transfer.stale-in-progress-after` is: it answers `409` for an `IN_PROGRESS` transfer and returns an `UNKNOWN` one unchanged. It looks for the mark after it has read the version, so a call that starts later makes its claim or its save fail.
+- **No lock during a call:** no transaction is open while FinSim waits for a participant or for a simulated delay.
+
+Two cases are left, in which a call can arrive after recovery has found it missing:
+
+- **Several API processes on one database.** The mark exists only in the process that sends the call. Another process sees only the version and the age of the transfer. For an `IN_PROGRESS` transfer the threshold protects a call under way there, so it has to be longer than a call can take. An `UNKNOWN` transfer, whose call comes from another `resolve`, has no such threshold. The connection timeout (2 seconds) and the read timeout (4 seconds) of a call are no limit for the whole of it.
+- **Late delivery.** A call that timed out, or whose process was stopped, can still be on the network.
+
+The idempotency key covers a leg that `resolve` sent too, but not one that it found missing and then reversed or refunded. Only the participant could refuse such a call, for example by an expiry time in it ([#397](https://github.com/mhnuk2007/finsim/discussions/397)).
 
 ### Contract changes
 
 - `PaymentLegRequest` gains an optional field `reversalOf` (transaction id being reversed). Institutions may use it for display or reconciliation; it does not change idempotency rules.
 - `Transfer` gains `pendingAction` (`NONE`, `RETRY_CREDIT`, `REVERSE_DEBIT`) and `needsManualReview` (boolean), populated while the state is `UNKNOWN`.
 - `FINSIM_TIMEOUT` is added as a FinSim-specific reason code (not an ISO 20022 code), documented as such.
-- `resolve` can claim a stale `IN_PROGRESS` transfer whose first request still runs. That request then ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment.
+- A request that lost its transfer to another one, such as a `resolve`, ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment.
 - Participants **must** honor idempotency: the same key with the same body returns the original result. `finsim verify` checks this.
 
 ## Alternatives considered

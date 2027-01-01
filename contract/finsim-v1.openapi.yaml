@@ -535,8 +535,9 @@ paths:
       description: |
         Valid while the transfer is `UNKNOWN`, or while it is stale `IN_PROGRESS` past
         `finsim.transfer.stale-in-progress-after` (default `PT30S`), which this call claims
-        for reconciliation. A fresh `IN_PROGRESS` transfer is rejected with `409` as too
-        early to reclaim. If the transfer already reached a terminal state, that existing
+        for reconciliation. A fresh `IN_PROGRESS` transfer, or one with a call to a
+        participant under way, is rejected with `409` as too early to reclaim. An `UNKNOWN`
+        transfer with such a call is returned unchanged. If the transfer already reached a terminal state, that existing
         result is returned. Inspect the returned state: resolution can leave the transfer
         `UNKNOWN` when participants cannot be reached, in which case call `resolve` again
         later. Retrying the transfer itself is blocked until this succeeds.
@@ -554,7 +555,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or another request changed it while this one ran (`CONCURRENT_MODIFICATION`). Retrieve the transfer before calling `resolve` again.
+          description: Transfer is not in a resolvable state (including an `IN_PROGRESS` transfer that is too early to reclaim), or another request changed it while this one ran (`CONCURRENT_MODIFICATION`). Retrieve the transfer before calling `resolve` again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

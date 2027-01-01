@@ -7,7 +7,6 @@ import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalRequest;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalResponse;
-import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ConflictingDispenseOutcomeException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.IdempotencyConflictException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.InvalidTransferRequestException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.MissingIdempotencyKeyException;
@@ -112,7 +111,7 @@ public class AtmWithdrawalService {
     return AtmWithdrawalResponse.from(transferEntity.toDomain(stages), withdrawal);
   }
 
-  @Transactional(noRollbackFor = ConflictingDispenseOutcomeException.class)
+  // No transaction of its own: a compensation is sent to the bank in here.
   public AtmWithdrawalResponse confirmDispense(
       String transactionId, AtmDispenseResponsePayload confirmation) {
     try (WorkPermit ignored = SimulationRunContext.acquirePermitOrDefault(runContext)) {

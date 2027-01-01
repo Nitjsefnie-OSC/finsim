@@ -163,20 +163,33 @@ class FaultCountPersistenceTests {
   }
 
   @Test
-  @DisplayName("A confirmation that rolls back as a whole doesn't give its fault back twice")
-  void rolledBackConfirmationKeepsTheCountAsItWas() {
+  @DisplayName("A confirmation whose compensation could not be saved gives its fault back")
+  void unsavedCompensationGivesTheCountBack() {
     register(ATM, FaultType.TIMEOUT, null, null);
     String id = withdraw().getId();
     String fault = register("bank-a", FaultType.TIMEOUT, null, "COMPENSATE_UNFULFILLED");
     var partial = dispensed(id, "80.00", "120.00", "PARTIALLY_DISPENSED");
-    failTheNextSaveOf(TransferState.UNKNOWN);
+    // The first save is the one of the outcome, before the compensation is sent.
+    onTheNextSaveOf(
+        TransferState.UNKNOWN,
+        save -> {
+          Object saved = save.callRealMethod();
+          failTheNextSaveOf(TransferState.UNKNOWN);
+          return saved;
+        });
 
     assertThatThrownBy(() -> withdrawals.confirmDispense(id, partial))
         .isInstanceOf(DataAccessResourceFailureException.class);
     assertThat(remaining(fault)).isEqualTo(1);
 
-    withdrawals.confirmDispense(id, partial);
+    assertThat(transfers.resolveTransfer(id).getState()).isEqualTo(TransferState.UNKNOWN);
     assertThat(remaining(fault)).isZero();
+    when(participantClient.queryLegStatus(any(), eq(id + "-adj"), eq("CREDIT")))
+        .thenReturn(
+            Optional.of(
+                new LegResponsePayload(
+                    id + "-adj", "CREDIT", "COMPLETED", null, "ack", "SYNTHETIC")));
+    assertThat(transfers.resolveTransfer(id).getState()).isEqualTo(TransferState.COMPLETED);
   }
 
   @Test

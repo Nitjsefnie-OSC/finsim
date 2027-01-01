@@ -93,4 +93,12 @@ public interface TransferRepository extends JpaRepository<TransferEntity, String
       @Param("staleBefore") Instant staleBefore,
       @Param("expectedVersion") Long expectedVersion,
       @Param("now") Instant now);
+
+  /** Changes nothing when another request took the transfer over, which raised its version. */
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query(
+      "UPDATE TransferEntity t SET t.updatedAt = :now, t.version = t.version + 1"
+          + " WHERE t.id = :id AND t.version = :version")
+  int renewOwnership(
+      @Param("id") String id, @Param("version") long version, @Param("now") Instant now);
 }

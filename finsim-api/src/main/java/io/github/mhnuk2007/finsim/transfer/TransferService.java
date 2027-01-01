@@ -285,9 +285,15 @@ public class TransferService {
           transferRepository
               .findById(transactionId)
               .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      // After the load, so that a call which starts later raises the version that is used below.
+      boolean callUnderWay = orchestrator.isCallUnderWay(transactionId);
+      if (callUnderWay && entity.getState() == TransferState.UNKNOWN) {
+        // Another /resolve is at work. Its call can still move money, so nothing is decided here.
+        return getTransfer(transactionId);
+      }
       if (entity.getState() == TransferState.IN_PROGRESS) {
         Instant currentTime = now();
-        if (!isStaleInProgress(entity, currentTime)) {
+        if (callUnderWay || !isStaleInProgress(entity, currentTime)) {
           throw new TransferNotResolvableException(
               "Transfer '%s' is still IN_PROGRESS (%s) and cannot be reclaimed yet."
                   .formatted(transactionId, describeStaleEvidence(entity, currentTime)));

@@ -80,19 +80,25 @@ The following risks come from code review. Test with disposable stub banks befor
 
 - The platform and direct HTTP scenario adapter check the transaction ID, direction, status and synthetic provenance on payment submissions and lookups ([#342](https://github.com/mhnuk2007/finsim/pull/342), [#358](https://github.com/mhnuk2007/finsim/issues/358)). Only a 404 with code `LEG_NOT_FOUND` and a nonblank message establishes absence. An empty lookup, unrelated 404 or malformed refusal leaves the outcome `UNKNOWN`. Resolve again when the participant can supply conclusive evidence.
 - ATM dispense status queries now enforce the same contractual `404 LEG_NOT_FOUND` and identity/amount validation ([#338](https://github.com/mhnuk2007/finsim/issues/338) / [#403](https://github.com/mhnuk2007/finsim/pull/403)), and out-of-order confirmations before `QUERY_DISPENSE` are ignored without settling or compensating ([#343](https://github.com/mhnuk2007/finsim/issues/343) / [#402](https://github.com/mhnuk2007/finsim/pull/402)).
-- **Concurrent recovery.** Check whether the original request can still run before you [claim a stale payment](#stale-payment-recovery).
+- **Concurrent recovery.** An original request that recovery has overtaken moves no more money or cash. [Two cases](#stale-payment-recovery) are left in which a call arrives too late.
 - Keep the engine, seed and ordering fixed. [Legacy Java snapshots](architecture/simulation-lifecycle.md#fault-generator-replay) assume double-only draws. Browser Demo Mode has its own generator. For [overlapping rules](contract-v1.md#overlapping-fault-rules), register them in the intended order and keep the order of outbound calls fixed.
 - [Snapshot restore](architecture/simulation-lifecycle.md) requires the original JVM boot. Restore and reset create new platform runs. Neither rewinds participant balances, idempotency records or ATM cassettes. Monitor retained state during long sessions ([#328](https://github.com/mhnuk2007/finsim/issues/328)).
 - After a [replacement-host restore](restore-drill.md), check the run ID and the original participant records before trying recovery. A fresh bank can report a previously applied leg as absent. Reusing an old key in a new run can create another payment.
 
 ### Stale payment recovery
 
-**Open issue [#585](https://github.com/mhnuk2007/finsim/issues/585).** The default `PT30S` threshold (`finsim.transfer.stale-in-progress-after`) measures the age of an `IN_PROGRESS` attempt. It cannot tell whether the original worker has stopped. `POST /api/v1/transfers/{transactionId}/resolve` rejects fresh attempts and can claim a stale one. Recovery checks for an existing `:settle` entry ([#306](https://github.com/mhnuk2007/finsim/issues/306)), but a late worker can still act after the claim.
+`POST /api/v1/transfers/{transactionId}/resolve` can claim an `IN_PROGRESS` transfer that is older than `finsim.transfer.stale-in-progress-after` (default `PT30S`), and first looks for its `:settle` entry ([#306](https://github.com/mhnuk2007/finsim/issues/306)). That age cannot tell whether the original request has stopped. If it still runs, it has lost the transfer ([#585](https://github.com/mhnuk2007/finsim/issues/585), [ADR 0001](adr/0001-resolving-unknown-transfers.md#who-may-move-the-money-of-a-transfer)):
 
-- **Transfer.** Recovery can post `:debit` and `:credit` before the original request posts `:settle`. Both journals can balance while the same payment affects each account twice.
-- **ATM.** Recovery can compensate a withdrawal after a missing dispense lookup. A delayed original request can then dispatch cash even though the withdrawal is already `REJECTED`.
+- **Transfer.** The original request sends no further leg and posts nothing. Its `:settle` entry can no longer follow the `:debit` and `:credit` of recovery.
+- **ATM.** The original request does not send its dispense after recovery has taken the withdrawal over.
+- **A call under way.** `/resolve` does not take a transfer over while a leg, a compensation or a dispense of it is under way in the same API process. It answers `409` for an `IN_PROGRESS` transfer and returns an `UNKNOWN` one unchanged.
 
-Avoid overlapping recovery with a running request. If you cannot establish that the original work has stopped, preserve the run ID, transaction ID, key and trace. Compare participant records, ATM evidence and ledger postings before taking further action. A terminal state or a successful replay alone cannot rule out duplicate effects.
+Two cases are left. The participant reports the leg or the dispense as missing, recovery reverses or refunds, and the call arrives after that:
+
+- **Several API processes on one database.** Another process cannot see the call under way. It sees only the age of an `IN_PROGRESS` transfer, so keep the threshold longer than a call can take. For an `UNKNOWN` transfer, send each `/resolve` to the same process, or run one.
+- **Late delivery.** A call that timed out, or whose process was stopped, can still be on the network. Only the participant could refuse it ([#397](https://github.com/mhnuk2007/finsim/discussions/397)).
+
+If one of them may apply, preserve the run ID, transaction ID, key and trace, and compare participant records, ATM evidence and ledger postings before taking further action.
 
 A `409 CONCURRENT_MODIFICATION` response leaves the outcome uncertain ([#583](https://github.com/mhnuk2007/finsim/pull/583)). Retrieve the original transfer where possible. For a keyed request, only retry the unchanged payload with the original key in the same run. A reset or restore starts a new run where the same key can create another payment.
 

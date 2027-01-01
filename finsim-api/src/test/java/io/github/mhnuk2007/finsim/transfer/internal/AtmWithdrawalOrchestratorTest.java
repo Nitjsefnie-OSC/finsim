@@ -60,6 +60,13 @@ class AtmWithdrawalOrchestratorTest {
     registry = mock(Registry.class);
     participantClient = mock(ParticipantClient.class);
     persistenceHelper = mock(TransferPersistenceHelper.class);
+    doAnswer(
+            call -> {
+              call.getArgument(1, Runnable.class).run();
+              return null;
+            })
+        .when(persistenceHelper)
+        .persistTransfer(any(), any());
     withdrawalRepository = mock(AtmWithdrawalRepository.class);
     traceRecorder = mock(TransferTraceRecorder.class);
     doAnswer(
