@@ -921,7 +921,8 @@ public class AtmWithdrawalOrchestrator {
   /**
    * Asks the bank for the compensation before it is sent, also the first time. It names no debit
    * that a new store could miss, so a bank that lost the debit would pay it out. Only a bank
-   * without {@code STATUS_QUERY} gets the first one unasked.
+   * without {@code STATUS_QUERY} gets the first one unasked, if nothing says that its store may be
+   * another one.
    */
   private Transfer resolvePendingCompensation(
       Transfer transfer,
@@ -939,7 +940,7 @@ public class AtmWithdrawalOrchestrator {
                 fromInst,
                 withdrawal.getAdjustmentTransactionId(),
                 "CREDIT")
-            : Optional.empty();
+            : checkStoreBeforeUnaskedCredit(transfer, fromInst);
     if (creditOpt == null) {
       return transfer;
     }
@@ -987,6 +988,36 @@ public class AtmWithdrawalOrchestrator {
         withdrawal.getUnfulfilledAmount(),
         completeWhenCredited,
         failureReason);
+  }
+
+  /** Empty if the credit may go out, or {@code null} with the transfer saved as still UNKNOWN. */
+  private Optional<LegResponsePayload> checkStoreBeforeUnaskedCredit(
+      Transfer transfer, Institution fromInst) {
+    long start = System.currentTimeMillis();
+    Instant callAt = clock.instant();
+    try {
+      stores.requireStoreOfDebit(fromInst, transfer.getSourceStoreId());
+      return Optional.empty();
+    } catch (Exception ex) {
+      if (traceRecorder != null) {
+        traceRecorder.recordOutboundCall(
+            transfer.getId(),
+            "compensate_unfulfilled",
+            fromInst.id(),
+            Map.of("query", "store ID"),
+            Map.of("error", String.valueOf(ex.getMessage())),
+            System.currentTimeMillis() - start,
+            callAt);
+      }
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
+      transfer.recordStage(
+          "compensate_unfulfilled",
+          StageOutcome.UNKNOWN,
+          "Compensating credit not sent; remains UNKNOWN: " + ex.getMessage(),
+          clock.instant());
+      persistTransfer(transfer);
+      return null;
+    }
   }
 
   private Transfer handleCompensationOutcome(

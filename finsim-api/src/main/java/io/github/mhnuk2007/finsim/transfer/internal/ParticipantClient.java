@@ -357,14 +357,7 @@ public class ParticipantClient {
     String participant = normalizeUrl(baseUrl);
     if (!storeIds.containsKey(participant)) {
       try {
-        String url = participant + "/finsim/v1/institution/health";
-        validateTargetSafety(url);
-        restClient
-            .get()
-            .uri(url)
-            .retrieve()
-            .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
-            .toBodilessEntity();
+        askStoreId(participant);
       } catch (RuntimeException ex) {
         log.debug("No store ID from {}: {}", participant, ex.getMessage());
       }
@@ -374,6 +367,20 @@ public class ParticipantClient {
       }
     }
     return storeIds.get(participant).id();
+  }
+
+  /** Asks a participant for its store ID now. Returns {@code null} if its answer has none. */
+  String askStoreId(String baseUrl) {
+    String url = normalizeUrl(baseUrl) + "/finsim/v1/institution/health";
+    validateTargetSafety(url);
+    return storeIdIn(
+        restClient
+            .get()
+            .uri(url)
+            .retrieve()
+            .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+            .toBodilessEntity()
+            .getHeaders());
   }
 
   private ClientHttpResponse rememberStoreId(

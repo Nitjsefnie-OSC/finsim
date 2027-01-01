@@ -133,7 +133,7 @@ An ATM that lost its records answers `404` for cash that it paid out, and an iss
 | ATM, dispense missing | `QUERY_DISPENSE` | No compensation: the cash may be gone | The old store comes back, or the physical outcome is counted and sent to `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` |
 | Bank, compensation missing | `COMPENSATE_UNFULFILLED` | No compensation | The old store comes back |
 
-A dispense that the ATM reports counts in any store. The compensating `CREDIT` has no `reversalOf`, so a bank that no longer knows the debit would still pay it out. For an `UNKNOWN` withdrawal FinSim therefore asks the bank for `{id}-adj` before the first compensation too, unless the bank does not declare `STATUS_QUERY`.
+A dispense that the ATM reports counts in any store. The compensating `CREDIT` has no `reversalOf`, so a bank that no longer knows the debit would still pay it out. For an `UNKNOWN` withdrawal FinSim therefore asks the bank for `{id}-adj` before the first compensation too. A bank that does not declare `STATUS_QUERY` can't be asked. It gets its first compensation only under the rules for a `404`: with a saved store ID, if its health endpoint still sends that ID, and without one, if it has never sent an ID and the run of the withdrawal is still active. Otherwise the withdrawal stays `UNKNOWN` with `COMPENSATE_UNFULFILLED` and `needsManualReview = true`, and keeps the confirmed physical outcome.
 
 ## Alternatives considered
 

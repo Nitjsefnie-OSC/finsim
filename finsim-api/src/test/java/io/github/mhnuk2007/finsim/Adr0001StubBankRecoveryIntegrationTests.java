@@ -12,6 +12,8 @@ import io.github.mhnuk2007.finsim.ledger.LedgerDtos.LedgerAuditReport;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalEntity;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalRepository;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -59,6 +61,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
   @Autowired SimulationLifecycleService lifecycle;
   @Autowired SimulationRunContext runContext;
   @Autowired TransferRepository transferRepository;
+  @Autowired AtmWithdrawalRepository withdrawalRepository;
 
   private final HttpClient http = HttpClient.newHttpClient();
   private final List<String> orderedStatusCalls = Collections.synchronizedList(new ArrayList<>());
@@ -780,16 +783,68 @@ class Adr0001StubBankRecoveryIntegrationTests {
 
   @Test
   void aBankWithoutStatusQueryStillGetsItsFirstCompensation() throws Exception {
+    String id = startPartialWithdrawalWithoutStatusQuery();
+
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+    assertThat(orderedStatusCalls).containsExactly("atm:DISPENSE:200");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void withoutStatusQueryABankOfAnEndedRunGetsNoUnprovenCompensation(boolean atmReplacedToo)
+      throws Exception {
+    String id = startPartialWithdrawalWithoutStatusQuery();
+
+    lifecycle.initializeOnStartup();
+    bankA.replaceStore(null, Map.of("ACC-1", new BigDecimal("1000.00")));
+    if (atmReplacedToo) {
+      atm.replaceStore(null, Map.of());
+      assertManualReviewOfAnEndedRun(id, "QUERY_DISPENSE");
+      assertThat(confirm80Of200(id).statusCode()).isEqualTo(200);
+    }
+
+    assertManualReviewOfAnEndedRun(id, "COMPENSATE_UNFULFILLED");
+    assertManualReviewOfAnEndedRun(id, "COMPENSATE_UNFULFILLED");
+    assertNoCompensation(id);
+  }
+
+  @Test
+  void withoutStatusQueryAReplacedStoreGetsNoCompensation() throws Exception {
+    nameStoresOfAWithdrawal();
+    String id = startPartialWithdrawalWithoutStatusQuery();
+    bankA.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+
+    assertManualReview(id, "COMPENSATE_UNFULFILLED", "store-a-1", "store-2");
+    assertNoCompensation(id);
+  }
+
+  @Test
+  void withoutStatusQueryTheSameStoreGetsItsCompensationAfterTheRun() throws Exception {
+    nameStoresOfAWithdrawal();
+    String id = startPartialWithdrawalWithoutStatusQuery();
+
+    lifecycle.initializeOnStartup();
+
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+  }
+
+  /** A debit of 200 at a bank without {@code STATUS_QUERY}, and a lost answer of 80 dispensed. */
+  private String startPartialWithdrawalWithoutStatusQuery() throws Exception {
     String bankId = bankAId + "-plain";
     registerInstitution(
         bankId, "Plain Bank", bankA.baseUrl(), "BANK", "ACCOUNT_DEBIT", "ACCOUNT_CREDIT");
     addMember(networkId, bankId);
     atm.cash = new BigDecimal("80.00");
     addFault(atmId, "TIMEOUT", "ATM_DISPENSE", LOST_REPLY, 1);
-    String id = startUnknownWithdrawal(bankId);
+    return startUnknownWithdrawal(bankId);
+  }
 
-    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
-    assertThat(orderedStatusCalls).containsExactly("atm:DISPENSE:200");
+  private void assertNoCompensation(String id) throws Exception {
+    assertThat(bankA.postKeys).isEmpty();
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("1000.00");
+    AtmWithdrawalEntity withdrawal = withdrawalRepository.findById(id).orElseThrow();
+    assertThat(withdrawal.getDispensedAmount()).isEqualByComparingTo("80.00");
+    assertThat(withdrawal.getUnfulfilledAmount()).isEqualByComparingTo("120.00");
   }
 
   private void nameStoresOfAWithdrawal() {

@@ -150,7 +150,7 @@ Some limits remain:
 
 - If a bank gets a new store between its last reply and the debit, FinSim saved the old ID. A debit that never arrived then needs a manual review too.
 - If a bank gets a new store after the lookup and before FinSim sends the leg again, the new store applies a credit once. It refuses a refund whose debit it does not know. The compensation of an ATM withdrawal names no debit, so the new store pays it out.
-- If an ATM answers the withdrawal at once, FinSim sends the compensation without asking the bank first. A bank that got a new store in the moments since the debit pays it out, and so does a bank that does not declare `STATUS_QUERY`.
+- If an ATM answers the withdrawal at once, FinSim sends the compensation without asking the bank first. A bank that got a new store in the moments since the debit pays it out. While the run is active, so does a replaced bank that neither declares `STATUS_QUERY` nor sends a store ID.
 - Transfers from before `V22`, and those of a bank that sent its first ID later, have no saved ID.
 - A matching ID identifies the store that answered. An original request may still be in transit. Reusing the same key lets that store deduplicate two deliveries of the same leg. If recovery has already reversed or refunded the payment, the key cannot prevent a [late first delivery](known-limitations.md#stale-payment-recovery).
 

@@ -46,6 +46,21 @@ final class ParticipantStores {
         : withoutStoreId(atm, participantClient.queryAtmDispenseStatus(url, transactionId));
   }
 
+  /**
+   * Fails unless the store may still be the one from before the debit, for a credit that is sent
+   * without a status query. The rules are those for a missing leg.
+   */
+  void requireStoreOfDebit(Institution institution, String storeId) {
+    if (storeId == null) {
+      withoutStoreId(institution, Optional.empty());
+      return;
+    }
+    String storeIdNow = participantClient.askStoreId(institution.baseUrl());
+    if (!storeId.equals(storeIdNow)) {
+      throw new ReplacedStoreException(storeId, storeIdNow);
+    }
+  }
+
   private <T> Optional<T> withoutStoreId(Institution institution, Optional<T> reply) {
     if (reply.isEmpty()) {
       // Nobody knows whether the store that has an ID now is the one from before the debit.
