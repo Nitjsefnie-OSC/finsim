@@ -1,0 +1,71 @@
+# Store IDs of the sample banks: the Go tests, the tests of the verifier, and `finsim verify` against all four banks.
+name: OSC samples
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Git branch, tag, or 40-character commit SHA to validate'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.target_ref }}' }
+      - run: 'printf "checked-out SHA: %s\n" "$(git rev-parse HEAD)"'
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.22", cache: false }
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        working-directory: samples/bank-go
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.target_ref }}' }
+      - run: 'printf "checked-out SHA: %s\n" "$(git rev-parse HEAD)"'
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew :finsim-cli:test --tests '*ParticipantVerifierTest'
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.target_ref }}' }
+      - run: 'printf "checked-out SHA: %s\n" "$(git rev-parse HEAD)"'
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.22", cache: false }
+      - name: Build
+        run: |
+          ./gradlew :finsim-cli:installDist :sample-bank-java:bootJar
+          python3 -m pip install -q -r samples/bank-python/requirements-runtime.txt
+          (cd samples/bank-node && npm ci && npm run build)
+          (cd samples/bank-go && go build -o /tmp/bank-go .)
+      - name: Verify the four banks, each before and after a restart
+        run: |
+          health=finsim/v1/institution/health
+          for start in first second; do
+            java -jar "$(ls samples/bank-java/build/libs/*.jar | grep -v plain)" > java.log 2>&1 &
+            (cd samples/bank-python && exec python3 app.py) > python.log 2>&1 &
+            (cd samples/bank-go && exec /tmp/bank-go) > go.log 2>&1 &
+            (cd samples/bank-node && exec node dist/src/server.js) > node.log 2>&1 &
+            for bank in java:9001 python:9003 go:9004 node:9012; do
+              port=${bank#*:}
+              curl -fsS --retry 60 --retry-delay 1 --retry-connrefused "localhost:$port/$health" > /dev/null
+              echo "$bank, $start start: $(curl -fsSi "localhost:$port/$health" | grep -i '^finsim-store-id' || echo 'no store ID')"
+              finsim-cli/build/install/finsim/bin/finsim verify --url "http://localhost:$port"
+            done
+            kill $(jobs -p); wait || true
+          done
