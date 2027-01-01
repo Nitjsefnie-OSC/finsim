@@ -62,7 +62,8 @@ public class AuthorizationRepository {
         .query(
             """
         SELECT * FROM authorizations WHERE id = ?
-        ORDER BY (simulation_run_id = ?) DESC, created_at DESC LIMIT 1 FOR UPDATE
+        ORDER BY (simulation_run_id = ?) DESC, created_at DESC, simulation_run_id DESC
+        LIMIT 1 FOR UPDATE
         """,
             (rs, row) -> new RunAuthorization(rs.getString("simulation_run_id"), authorization(rs)),
             id,

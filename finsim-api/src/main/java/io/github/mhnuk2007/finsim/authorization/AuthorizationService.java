@@ -166,7 +166,8 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
         });
   }
 
-  public AuthorizationResponse get(String id, String runId) {
+  public AuthorizationResponse get(String id, String simulationRunId) {
+    String runId = identifier(simulationRunId, "simulationRunId").trim();
     return transactions.execute(
         status -> response(runId, requireAuthorization(runId, id, true), null));
   }

@@ -2520,7 +2520,14 @@ export const demoEngine = {
     });
   },
 
-  getAuthorization(authorizationId: string): AuthorizationResponse {
+  getAuthorization(authorizationId: string, simulationRunId?: string): AuthorizationResponse {
+    if (simulationRunId !== undefined && (!simulationRunId.trim() || simulationRunId.length > 64)) {
+      throw new DemoApiError(400, "INVALID_REQUEST", "Invalid simulationRunId.");
+    }
+    // Demo keeps no ended runs.
+    if (simulationRunId !== undefined && simulationRunId.trim() !== state.session) {
+      throw new DemoApiError(404, "NOT_FOUND", `Authorization ${authorizationId} was not found`);
+    }
     return describeHold(requireHold(authorizationId));
   },
 

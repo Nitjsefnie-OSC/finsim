@@ -1005,6 +1005,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Authorization" }
+        "400":
+          description: "`simulationRunId` is empty, blank or longer than 64 characters (`INVALID_REQUEST`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: No run, or not the requested one, has this authorization.
           content:

@@ -107,6 +107,13 @@ public class AuthorizationController {
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(implementation = AuthorizationResponse.class))),
     @ApiResponse(
+        responseCode = "400",
+        description = "Invalid simulationRunId",
+        content =
+            @Content(
+                mediaType = MediaType.APPLICATION_JSON_VALUE,
+                schema = @Schema(implementation = ErrorResponse.class))),
+    @ApiResponse(
         responseCode = "404",
         description = "Authorization not found",
         content =
