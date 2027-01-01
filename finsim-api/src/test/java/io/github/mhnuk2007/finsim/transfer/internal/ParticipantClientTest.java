@@ -16,6 +16,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequest
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -54,6 +55,23 @@ class ParticipantClientTest {
     restClientBuilder = RestClient.builder();
     mockServer = MockRestServiceServer.bindTo(restClientBuilder).build();
     client = new ParticipantClient(restClientBuilder.build());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "120, USD, 120.00",
+    "120.0, USD, 120.00",
+    "120.00000000, USD, 120.00",
+    "0.12345678, USD, 0.12345678",
+    "120.00, JPY, 120",
+    "1E+2, JPY, 100",
+    "1.5, KWD, 1.500",
+    "7.00000000, ABC, 7.00",
+    "0.00000000, USD, 0.00"
+  })
+  void anAmountIsAlwaysWrittenTheSameWay(String amount, String currency, String text) {
+    assertThat(MoneyPayload.of(new BigDecimal(amount), currency))
+        .isEqualTo(new MoneyPayload(text, currency));
   }
 
   private static LegRequestPayload leg(String transactionId) {

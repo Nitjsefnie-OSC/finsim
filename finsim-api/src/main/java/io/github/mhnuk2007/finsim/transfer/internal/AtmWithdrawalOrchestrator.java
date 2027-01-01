@@ -300,7 +300,7 @@ public class AtmWithdrawalOrchestrator {
             transactionId,
             "DEBIT",
             from.accountReference(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             null,
             "SYNTHETIC");
@@ -375,7 +375,7 @@ public class AtmWithdrawalOrchestrator {
         new AtmDispenseRequestPayload(
             transactionId,
             atmInst.id(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             "SYNTHETIC");
 
@@ -903,7 +903,7 @@ public class AtmWithdrawalOrchestrator {
             withdrawal.getAdjustmentTransactionId(),
             "CREDIT",
             transfer.getFrom().accountReference(),
-            new MoneyPayload(unfulfilledAmount.toPlainString(), withdrawal.getCurrency()),
+            MoneyPayload.of(unfulfilledAmount, withdrawal.getCurrency()),
             transfer.getReference(),
             null,
             "SYNTHETIC");

@@ -314,7 +314,7 @@ public class TransferOrchestrator {
             transactionId,
             "DEBIT",
             from.accountReference(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             null,
             "SYNTHETIC");
@@ -368,7 +368,7 @@ public class TransferOrchestrator {
             transactionId,
             "CREDIT",
             to.accountReference(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             null,
             "SYNTHETIC");
@@ -675,8 +675,7 @@ public class TransferOrchestrator {
               transfer.getId(),
               "CREDIT",
               transfer.getTo().accountReference(),
-              new MoneyPayload(
-                  transfer.getMoney().amount().toPlainString(), transfer.getMoney().currency()),
+              MoneyPayload.of(transfer.getMoney().amount(), transfer.getMoney().currency()),
               transfer.getReference(),
               null,
               "SYNTHETIC");
@@ -851,8 +850,7 @@ public class TransferOrchestrator {
             revTxId,
             "CREDIT",
             transfer.getFrom().accountReference(),
-            new MoneyPayload(
-                transfer.getMoney().amount().toPlainString(), transfer.getMoney().currency()),
+            MoneyPayload.of(transfer.getMoney().amount(), transfer.getMoney().currency()),
             "Reversal of " + transfer.getId(),
             transfer.getId(),
             "SYNTHETIC");

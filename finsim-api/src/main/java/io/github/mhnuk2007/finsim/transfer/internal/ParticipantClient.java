@@ -8,12 +8,14 @@ import io.github.mhnuk2007.finsim.core.IpAddressSupport;
 import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -182,7 +184,25 @@ public class ParticipantClient {
       @JsonInclude(JsonInclude.Include.NON_NULL) String reversalOf,
       String provenance) {}
 
-  public record MoneyPayload(String amount, String currency) {}
+  public record MoneyPayload(String amount, String currency) {
+
+    /**
+     * An amount has the same text before and after it was saved, which adds zeros. Otherwise a
+     * participant that gets a payment again refuses the key, since the request has changed.
+     */
+    static MoneyPayload of(BigDecimal amount, String currency) {
+      int scale = Math.max(amount.stripTrailingZeros().scale(), minorUnits(currency));
+      return new MoneyPayload(amount.setScale(scale).toPlainString(), currency);
+    }
+
+    private static int minorUnits(String currency) {
+      try {
+        return Currency.getInstance(currency).getDefaultFractionDigits();
+      } catch (IllegalArgumentException ex) {
+        return 2; // A transfer may name a currency that ISO 4217 does not have.
+      }
+    }
+  }
 
   public record LegResponsePayload(
       String transactionId,
