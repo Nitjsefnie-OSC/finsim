@@ -45,6 +45,8 @@ paths:
       responses:
         "200":
           description: Institution is healthy.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
@@ -58,6 +60,8 @@ paths:
       responses:
         "200":
           description: Declared capabilities.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Capabilities" }
@@ -81,11 +85,15 @@ paths:
       responses:
         "200":
           description: Replay of an earlier identical request; original result returned.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentLegResult" }
         "201":
           description: Leg processed.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentLegResult" }
@@ -95,6 +103,8 @@ paths:
           $ref: "#/components/responses/IdempotencyConflict"
         "422":
           description: Business rejection (for example account closed). Body carries a reason code.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -114,16 +124,22 @@ paths:
       responses:
         "200":
           description: Current state of the leg.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentLegResult" }
         "400":
           description: The `leg` query parameter is missing or is not a valid direction (`DEBIT` or `CREDIT`).
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: The institution has no record of this leg (it never arrived).
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1270,6 +1286,16 @@ paths:
                 controlEnabled: true
 
 components:
+  headers:
+    StoreId:
+      description: |
+        Names the store that holds this institution's payment legs, the same on every reply. It is kept
+        over a restart on the same data, and is new for a store that was created, wiped, replaced or
+        restored from an older backup. Instances that share a store send the same ID. FinSim takes a
+        missing leg for never received only in the store that it knew before the debit. A repeated
+        header, a comma or another invalid value counts as no ID.
+      required: false
+      schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[!-+\\--~]+$" }
   parameters:
     IdempotencyKey:
       name: Idempotency-Key

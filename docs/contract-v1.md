@@ -119,9 +119,37 @@ For a lost debit reply, use the same order. If the source reports `404 LEG_NOT_F
 When `pendingAction` is `REVERSE_DEBIT`, resolution queries the **source** at `GET /finsim/v1/payments/{transactionId}-rev?leg=CREDIT`. It does not resume the destination credit. The reversal references the original transfer through `reversalOf`.
 
 - `COMPLETED` confirms the refund. The original transfer becomes `REJECTED` without another refund.
-- `404 LEG_NOT_FOUND` permits retrying the reversal with its original `<transactionId>-rev` key.
+- `404 LEG_NOT_FOUND` permits retrying the reversal with its original `<transactionId>-rev` key, unless it comes from [another store](#store-id).
 - `ACCEPTED` or an unavailable status leaves the transfer `UNKNOWN`.
 - `REJECTED` leaves the transfer `UNKNOWN` with `needsManualReview: true`. Retain the rejection so later status queries return the same result. A rejected reversal is distinct from a missing one.
+
+### Store ID
+
+`404 LEG_NOT_FOUND` proves that a leg never arrived only while the bank still has the store that would know it. A participant can name that store in the optional response header `FinSim-Store-Id`: 1 to 64 visible ASCII characters without a comma, the same on every reply.
+
+- **For a bank:** create a random ID together with the store and keep it there. A restart on the same data keeps the ID, and instances that share the store send the same one. A store in memory gets a new ID on each start.
+- **After a restore:** a backup holds the ID of the store it was made from, but not the payments since then. Write a new random ID into the restored store before the bank answers its first request.
+- **Before the debit,** FinSim saves the last ID it heard from each of the two banks with the transfer, and never changes it there. If it has heard nothing from a bank since the API started, it asks for the bank's health first. Without an answer it takes the ID saved with the bank's last payment.
+
+During `resolve`, a leg that the bank reports counts in any store. What `404 LEG_NOT_FOUND` means depends on the saved ID and on the one in the reply:
+
+| Saved with the transfer | In the `404` reply | Meaning |
+|---|---|---|
+| an ID | the same ID | The leg was never received |
+| an ID | another ID, none or an invalid one | Manual review |
+| none | none, and the bank has never sent one | The leg was never received, as for every bank without store IDs |
+| none | an ID, or none although the bank has sent one before | Manual review: nobody knows whether this store got the debit |
+
+A header that is sent twice, or that holds a comma, is invalid. In a manual review the transfer stays `UNKNOWN` with `needsManualReview: true` and its pending action, FinSim sends nothing, and the trace names both stores. If the original store comes back, `resolve` can finish the transfer.
+
+Some limits remain:
+
+- If a bank gets a new store between its last reply and the debit, FinSim saved the old ID. A debit that never arrived then needs a manual review too.
+- If a bank gets a new store after the lookup and before FinSim sends the leg again, the new store applies a credit once. It refuses a refund whose debit it does not know.
+- Transfers from before `V22`, and those of a bank that sent its first ID later, have no saved ID.
+- The same ID shows that the store is the same. It does not show that a delayed original request cannot arrive after the lookup. The stable idempotency keys cover that case: the bank applies the leg once.
+
+The Java sample bank sends the header. The ATM flow does not use it yet, neither for the dispense nor for its payment legs.
 
 ## Versioning
 

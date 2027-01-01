@@ -116,7 +116,8 @@ export function explainUnknown(transfer: TransferResponse, evidence: TransferEvi
   const destination = transfer.to.institutionId;
   const { debit, credit, reversal } = evidence;
 
-  if (transfer.needsManualReview && transfer.pendingAction !== "REVERSE_DEBIT") {
+  const refundRefused = transfer.pendingAction === "REVERSE_DEBIT" && reversal?.known === "REJECTED";
+  if (transfer.needsManualReview && !refundRefused) {
     return {
       summary: "This transfer needs a manual review.",
       detail: "The answers of the participants do not settle it. Keep the transaction ID and the trace.",

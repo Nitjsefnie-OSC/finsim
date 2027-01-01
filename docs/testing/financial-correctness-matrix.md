@@ -36,6 +36,7 @@ For a completed ordinary transfer require one settlement effect with platform de
 | FC-005b Reversal refused | UNKNOWN / REVERSE_DEBIT | Set needsManualReview. Preserve original debit and investigate. Never claim recovery | 900/500, 1/0/0 while blocked | W |
 | FC-006a Inconclusive status | Debit or credit query unavailable, or credit ACCEPTED | Keep UNKNOWN and corresponding pending action. Repeated resolution without decisive evidence sends no new financial leg | Same as pre-query observation | B, W |
 | FC-006b Competing resolvers | Two resolvers target the same uncertain transfer | Serialize recovery. After both legs are proven, repeat resolve and current-state reads | 900/600, 1/1/0 for successful branch | W, B |
+| FC-006c Replaced store | A bank applied a leg, lost the reply and got a new store ID. The leg is now missing | Keep UNKNOWN and the pending action. Set needsManualReview. Send nothing. Resolve once the original store is back | Same as pre-query observation | B, W |
 
 A participant's authoritative missing-leg result is distinct from an unavailable status service. Apply ADR 0001 only to the matching leg and state. For a pending reversal reported absent, retry only the original reversal identity. While unresolved, a blocked transfer retry must not dispatch a new payment.
 

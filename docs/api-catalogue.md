@@ -44,7 +44,7 @@ Implemented by **external participant institutions** (e.g., `samples/bank-java`,
 | `GET /finsim/v1/institution/health` | `[Implemented]` | `200` | Liveness/readiness and supported contract versions. Specified in [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml). |
 | `GET /finsim/v1/institution/capabilities` | `[Implemented]` | `200` | Declares `institutionType` (`BANK`, `MERCHANT`, `PAYMENT_GATEWAY`, `ATM`, `CUSTOM`), `capabilities`, and supported ISO currencies. FinSim routes only to declared capabilities. |
 | `POST /finsim/v1/payments` | `[Implemented]` | `201`, `200`, `400`, `409`, `422` | Apply a single `DEBIT` or `CREDIT` leg (`provenance: SYNTHETIC`). Requires `Idempotency-Key` (8–128 chars): identical replay returns `200`, conflicting payload returns `409 IDEMPOTENCY_CONFLICT`, business rejection returns `422` with `reasonCode`. |
-| `GET /finsim/v1/payments/{transactionId}?leg=DEBIT\|CREDIT` | `[Implemented]` | `200`, `400`, `404` | Authoritative leg status (`ACCEPTED`, `COMPLETED`, or `REJECTED`; participants **never** return `UNKNOWN`). Used by `POST /api/v1/transfers/{transactionId}/resolve` per [ADR 0001](adr/0001-resolving-unknown-transfers.md). |
+| `GET /finsim/v1/payments/{transactionId}?leg=DEBIT\|CREDIT` | `[Implemented]` | `200`, `400`, `404` | Authoritative leg status (`ACCEPTED`, `COMPLETED`, or `REJECTED`; participants **never** return `UNKNOWN`). Used by `POST /api/v1/transfers/{transactionId}/resolve` per [ADR 0001](adr/0001-resolving-unknown-transfers.md), where the optional response header `FinSim-Store-Id` of all four endpoints decides whether a `404` proves that the leg was never received ([Store ID](contract-v1.md#store-id)). |
 
 ### 1.2 Capability-Gated Optional Extensions
 
@@ -210,5 +210,5 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
-| Flyway migrations | Sequential after `V21__fault_rule_instance_id.sql` (`V22+`) | Colliding version numbers across PRs |
+| Flyway migrations | Sequential after `V22__transfer_store_ids.sql` (`V23+`) | Colliding version numbers across PRs |
 | Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |

@@ -11,6 +11,7 @@ import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.LedgerAuditReport;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -53,6 +54,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
   @Autowired FaultService faultService;
   @Autowired LedgerService ledgerService;
   @Autowired SimulationRunContext runContext;
+  @Autowired TransferRepository transferRepository;
 
   private final HttpClient http = HttpClient.newHttpClient();
   private final List<String> orderedStatusCalls = Collections.synchronizedList(new ArrayList<>());
@@ -404,6 +406,207 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(audit.discrepancies()).isEmpty();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "CREDIT", "REVERSAL"})
+  void aReplacedStoreNeverProvesThatALegWasNotReceived(String leg) throws Exception {
+    StubBank target = leg.equals("CREDIT") ? bankB : bankA;
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(
+        target == bankA ? bankAId : bankBId, "TIMEOUT", leg, "RESPONSE_LOST_AFTER_PROCESSING", 1);
+    String id = startUnknownTransfer(leg.equals("REVERSAL") ? "ACC-CLOSED" : "ACC-2");
+
+    Runnable bringBackTheOldStore =
+        target.replaceStore("store-2", Map.of("ACC-1", BigDecimal.TEN, "ACC-2", BigDecimal.TEN));
+    String pendingAction =
+        switch (leg) {
+          case "DEBIT" -> "NONE";
+          case "CREDIT" -> "RETRY_CREDIT";
+          default -> "REVERSE_DEBIT";
+        };
+    assertManualReview(id, pendingAction, target == bankA ? "store-a-1" : "store-b-1", "store-2");
+    assertThat(target.postKeys).isEmpty();
+    if (leg.equals("DEBIT")) {
+      assertThat(bankB.postKeys).isEmpty();
+    }
+
+    bringBackTheOldStore.run();
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+    assertThat(result.path("state").asText())
+        .isEqualTo(leg.equals("REVERSAL") ? "REJECTED" : "COMPLETED");
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.balance("ACC-1"))
+        .isEqualByComparingTo(leg.equals("REVERSAL") ? "1000.00" : "900.00");
+    assertThat(bankB.balance("ACC-2"))
+        .isEqualByComparingTo(leg.equals("REVERSAL") ? "500.00" : "600.00");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "CREDIT", "REVERSAL"})
+  void aLegMissingFromTheSameStoreIsResolvedAsNeverReceived(String leg) throws Exception {
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(leg.equals("CREDIT") ? bankBId : bankAId, "TIMEOUT", leg, "BEFORE_PROCESSING", 1);
+    String id = startUnknownTransfer(leg.equals("REVERSAL") ? "ACC-CLOSED" : "ACC-2");
+
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+    assertThat(result.path("state").asText())
+        .isEqualTo(leg.equals("CREDIT") ? "COMPLETED" : "REJECTED");
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.balance("ACC-1"))
+        .isEqualByComparingTo(leg.equals("CREDIT") ? "900.00" : "1000.00");
+    assertThat(bankB.balance("ACC-2"))
+        .isEqualByComparingTo(leg.equals("CREDIT") ? "600.00" : "500.00");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "CREDIT", "REVERSAL"})
+  void aLegThatAnotherStoreReportsCounts(String leg) throws Exception {
+    StubBank target = leg.equals("CREDIT") ? bankB : bankA;
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(
+        target == bankA ? bankAId : bankBId, "TIMEOUT", leg, "RESPONSE_LOST_AFTER_PROCESSING", 1);
+    String id = startUnknownTransfer(leg.equals("REVERSAL") ? "ACC-CLOSED" : "ACC-2");
+
+    // A backup that has the leg was restored under a new ID.
+    target.storeId = "store-2";
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(result.path("state").asText())
+        .isEqualTo(leg.equals("REVERSAL") ? "REJECTED" : "COMPLETED");
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.balance("ACC-1"))
+        .isEqualByComparingTo(leg.equals("REVERSAL") ? "1000.00" : "900.00");
+    assertThat(bankB.balance("ACC-2"))
+        .isEqualByComparingTo(leg.equals("REVERSAL") ? "500.00" : "600.00");
+    assertThat(getTrace(id)).contains("store-2");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"BEFORE_PROCESSING", "RESPONSE_LOST_AFTER_PROCESSING"})
+  void aStoreReplacedBeforeTheDebitProvesOnlyWhatItHas(String behavior) throws Exception {
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    assertThat(startTransfer("ACC-2").path("state").asText()).isEqualTo("COMPLETED");
+
+    bankA.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+    addFault(bankAId, "TIMEOUT", "DEBIT", behavior, 1);
+    String id = startUnknownTransfer("ACC-2");
+
+    if (behavior.equals("BEFORE_PROCESSING")) {
+      assertManualReview(id, "NONE", "store-a-1", "store-2");
+      assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+    } else {
+      JsonNode result = MAPPER.readTree(postResolve(id).body());
+      assertThat(result.path("state").asText()).isEqualTo("COMPLETED");
+      assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
+      assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("700.00");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"CREDIT", "REVERSAL"})
+  void aStoreReplacedBetweenTheLookupAndTheDeliveryAppliesTheLegOnceOrRefusesIt(String leg)
+      throws Exception {
+    StubBank target = leg.equals("CREDIT") ? bankB : bankA;
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(target == bankA ? bankAId : bankBId, "TIMEOUT", leg, "BEFORE_PROCESSING", 1);
+    String id = startUnknownTransfer(leg.equals("REVERSAL") ? "ACC-CLOSED" : "ACC-2");
+
+    target.afterNextMissingLeg =
+        () ->
+            target.replaceStore(
+                "store-2", Map.of("ACC-1", BigDecimal.TEN, "ACC-2", BigDecimal.TEN));
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(target.postKeys)
+        .containsExactly(leg.equals("CREDIT") ? id + "-credit" : id + "-rev");
+    assertThat(getTrace(id)).contains("store-2");
+    if (leg.equals("CREDIT")) {
+      assertThat(result.path("state").asText()).isEqualTo("COMPLETED");
+      assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("110");
+      return;
+    }
+    // The new store does not know the debit, so it refuses the refund.
+    assertThat(result.path("state").asText()).isEqualTo("UNKNOWN");
+    assertThat(result.path("needsManualReview").asBoolean()).isTrue();
+    assertManualReview(id, "REVERSE_DEBIT", "store-a-1", "store-2");
+    assertThat(target.postKeys).hasSize(1);
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("10");
+  }
+
+  @Test
+  void aBankThatStopsSendingItsIdIsNotTakenForOneWithoutAnId() throws Exception {
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(bankAId, "TIMEOUT", "DEBIT", "BEFORE_PROCESSING", 2);
+    String before = startUnknownTransfer("ACC-2");
+    bankA.storeId = null;
+    String after = startUnknownTransfer("ACC-2");
+
+    assertManualReview(before, "NONE", "store-a-1", "without a usable ID");
+    assertManualReview(after, "NONE", "store-a-1", "without a usable ID");
+    assertThat(bankB.postKeys).isEmpty();
+    // What a restarted API falls back to.
+    assertThat(transferRepository.findLastStoreId(bankAId)).contains("store-a-1");
+    assertThat(transferRepository.findLastStoreId(bankBId)).contains("store-b-1");
+    assertThat(transferRepository.findLastStoreId("no-such-bank")).isEmpty();
+  }
+
+  @Test
+  void aFirstIdDoesNotProveThatTheStoreIsTheSame() throws Exception {
+    addFault(bankAId, "TIMEOUT", "DEBIT", "RESPONSE_LOST_AFTER_PROCESSING", 1);
+    String id = startUnknownTransfer("ACC-2");
+
+    bankA.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+
+    assertManualReview(id, "NONE", "without a usable ID", "store-2");
+    assertThat(bankB.postKeys).isEmpty();
+  }
+
+  /** Resolves twice: FinSim decides nothing, and the last stage and the trace name both stores. */
+  private void assertManualReview(String id, String pendingAction, String before, String now)
+      throws Exception {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      JsonNode result = MAPPER.readTree(postResolve(id).body());
+      assertThat(result.path("state").asText()).isEqualTo("UNKNOWN");
+      assertThat(result.path("needsManualReview").asBoolean()).isTrue();
+      assertThat(result.path("pendingAction").asText()).isEqualTo(pendingAction);
+      JsonNode history = result.path("stageHistory");
+      assertThat(history.get(history.size() - 1).path("details").asText())
+          .contains(before + " before the debit")
+          .contains(now + " now");
+      assertThat(getTrace(id)).contains(before + " before the debit");
+    }
+  }
+
+  private JsonNode startTransfer(String toAccount) throws Exception {
+    HttpResponse<String> created =
+        postTransfer(
+            networkId,
+            "key-563-" + UUID.randomUUID(),
+            transferJson(bankAId, "ACC-1", bankBId, toAccount, "100.00", "USD", "STORE-ID"));
+    assertThat(created.statusCode()).isEqualTo(201);
+    return MAPPER.readTree(created.body());
+  }
+
+  private String startUnknownTransfer(String toAccount) throws Exception {
+    JsonNode created = startTransfer(toAccount);
+    assertThat(created.path("state").asText()).isEqualTo("UNKNOWN");
+    return created.path("transactionId").asText();
+  }
+
+  private String getTrace(String txId) throws Exception {
+    return http.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + port + "/api/v1/transfers/" + txId + "/trace"))
+                .build(),
+            BodyHandlers.ofString())
+        .body();
+  }
+
   private void registerInstitution(String id, String name, String baseUrl) throws Exception {
     String json =
         """
@@ -537,6 +740,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private final HttpServer server;
     private long seq;
     private volatile StatusReply nextReply;
+    private volatile String storeId;
+    private volatile Runnable afterNextMissingLeg = () -> {};
     // Count attempts before idempotency replay can hide a duplicate POST.
     private final List<String> postKeys = Collections.synchronizedList(new ArrayList<>());
 
@@ -547,6 +752,9 @@ class Adr0001StubBankRecoveryIntegrationTests {
       this.accounts.putAll(initial);
       this.server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
       this.server.createContext("/finsim/v1/payments", this::handlePayments);
+      this.server.createContext(
+          "/finsim/v1/institution/health",
+          exchange -> writeJson(exchange, 200, Map.of("status", "UP")));
       this.server.start();
     }
 
@@ -564,6 +772,24 @@ class Adr0001StubBankRecoveryIntegrationTests {
       reversals.set(0);
       nextReply = null;
       postKeys.clear();
+    }
+
+    /** Starts an empty store under a new ID. The result brings the old one back. */
+    synchronized Runnable replaceStore(String newStoreId, Map<String, BigDecimal> initial) {
+      String oldStoreId = storeId;
+      Map<String, BigDecimal> oldAccounts = Map.copyOf(accounts);
+      Map<String, Map<String, Object>> oldResponses = Map.copyOf(idempotentResponses);
+      Map<String, Map<String, Object>> oldLegs = Map.copyOf(legs);
+      reset(initial);
+      storeId = newStoreId;
+      return () -> {
+        synchronized (this) {
+          reset(oldAccounts);
+          idempotentResponses.putAll(oldResponses);
+          legs.putAll(oldLegs);
+          storeId = oldStoreId;
+        }
+      };
     }
 
     synchronized BigDecimal balance(String account) {
@@ -612,6 +838,11 @@ class Adr0001StubBankRecoveryIntegrationTests {
           return;
         }
 
+        if (reversalOf != null && !legs.containsKey(reversalOf + ":DEBIT")) {
+          writeJson(exchange, 422, Map.of("code", "MS03", "message", "No such debit"));
+          return;
+        }
+
         if ("DEBIT".equals(dir)) {
           accounts.compute(acc, (k, v) -> v.subtract(amt));
           debits.incrementAndGet();
@@ -648,7 +879,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
           nextReply = null;
           orderedStatusCalls.add(alias + ":" + dir + ":" + reply.status());
           byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
-          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          setHeaders(exchange);
           exchange.sendResponseHeaders(reply.status(), bytes.length == 0 ? -1 : bytes.length);
           if (bytes.length > 0) {
             exchange.getResponseBody().write(bytes);
@@ -661,6 +892,9 @@ class Adr0001StubBankRecoveryIntegrationTests {
         if (leg == null) {
           orderedStatusCalls.add(alias + ":" + dir + ":404");
           writeJson(exchange, 404, Map.of("code", "LEG_NOT_FOUND", "message", "missing"));
+          Runnable next = afterNextMissingLeg;
+          afterNextMissingLeg = () -> {};
+          next.run();
           return;
         }
         orderedStatusCalls.add(alias + ":" + dir + ":200");
@@ -673,10 +907,17 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private void writeJson(HttpExchange exchange, int status, Map<String, Object> body)
         throws IOException {
       byte[] bytes = MAPPER.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
-      exchange.getResponseHeaders().set("Content-Type", "application/json");
+      setHeaders(exchange);
       exchange.sendResponseHeaders(status, bytes.length);
       exchange.getResponseBody().write(bytes);
       exchange.close();
+    }
+
+    private void setHeaders(HttpExchange exchange) {
+      exchange.getResponseHeaders().set("Content-Type", "application/json");
+      if (storeId != null) {
+        exchange.getResponseHeaders().set("FinSim-Store-Id", storeId);
+      }
     }
   }
 }
