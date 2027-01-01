@@ -5,19 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultRuleDto;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.faults.internal.FaultRuleRepository;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.InstitutionType;
 import io.github.mhnuk2007.finsim.registry.RegisterInstitution;
 import io.github.mhnuk2007.finsim.registry.Registry;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalRequest;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalService;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.AccountRefDto;
@@ -31,6 +35,10 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispens
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferPersistenceHelper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -40,6 +48,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,6 +56,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -60,10 +70,13 @@ class FaultCountPersistenceTests {
 
   @MockitoBean ParticipantClient participantClient;
   @MockitoSpyBean TransferPersistenceHelper persistence;
+  @MockitoSpyBean FaultRuleRepository rules;
   @Autowired FaultService faults;
   @Autowired TransferService transfers;
   @Autowired AtmWithdrawalService withdrawals;
   @Autowired Registry registry;
+  @Autowired SimulationLifecycleService lifecycle;
+  @Autowired PlatformTransactionManager transactions;
 
   @BeforeEach
   void setUp() {
@@ -226,6 +239,74 @@ class FaultCountPersistenceTests {
     assertThatThrownBy(this::transfer).isInstanceOf(DataAccessResourceFailureException.class);
 
     assertThat(remaining(fault)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("A rule replaced by an identical one while its use is unsaved keeps its own count")
+  void identicalRuleKeepsItsOwnCount() {
+    String fault = register("bank-b", FaultType.TIMEOUT, null, null);
+    var saved = faults.snapshotActiveRules();
+    // Without the coordinator, which makes a restore wait for the operations in flight.
+    var direct =
+        new FaultService(
+            rules,
+            Clock.fixed(Instant.parse("2026-12-31T12:00:00Z"), ZoneOffset.UTC),
+            transactions);
+    direct.replaceRules(saved);
+    List<Runnable> replacements =
+        List.of(
+            () -> direct.replaceRules(saved),
+            () -> {
+              direct.replaceRules(saved);
+              direct.replaceRules(saved);
+            },
+            () -> {
+              direct.delete(fault);
+              direct.replaceRules(saved);
+            });
+
+    for (Runnable replacement : replacements) {
+      var before = rules.findById(fault).orElseThrow();
+      try (var ignored = direct.trackUses()) {
+        assertThat(direct.evaluateOutboundCall("bank-b").triggered()).isTrue();
+        replacement.run();
+      }
+      var after = rules.findById(fault).orElseThrow();
+      assertThat(after.getCreatedAt()).isEqualTo(before.getCreatedAt());
+      assertThat(after.getRegistrationOrder()).isEqualTo(before.getRegistrationOrder());
+      assertThat(after.getRemainingCount()).isEqualTo(1);
+    }
+  }
+
+  @Test
+  @DisplayName("A restore waits for a transfer in flight, whose count comes back before it starts")
+  void restoreStartsAfterTheCountIsBack() {
+    // A run with an unresolved transfer, as other tests leave one, cannot be captured.
+    lifecycle.resetToBaseline();
+    String fault = register("bank-b", FaultType.TIMEOUT, null, null);
+    String snapshot = lifecycle.captureSnapshot("fault-count", null).snapshotId();
+    AtomicReference<CompletableFuture<?>> restore = new AtomicReference<>();
+    failTheNextSaveOf(
+        TransferState.UNKNOWN,
+        () -> {
+          restore.set(CompletableFuture.runAsync(() -> lifecycle.restoreSnapshot(snapshot)));
+          while (!lifecycle.status().draining() && !restore.get().isDone()) {
+            Thread.onSpinWait();
+          }
+          assertThat(restore.get()).isNotDone();
+          assertThat(rules.findById(fault).orElseThrow().getRemainingCount()).isZero();
+        });
+    clearInvocations(rules);
+
+    assertThatThrownBy(this::transfer).isInstanceOf(DataAccessResourceFailureException.class);
+    restore.get().join();
+
+    InOrder order = inOrder(rules);
+    order.verify(rules).incrementRemainingCount(eq(fault), any(), any());
+    order.verify(rules).deleteAllInBatch();
+    assertThat(transfer().getState()).isEqualTo(TransferState.UNKNOWN);
+    assertThat(remaining(fault)).isZero();
+    assertThat(transfer().getState()).isEqualTo(TransferState.COMPLETED);
   }
 
   @Test
