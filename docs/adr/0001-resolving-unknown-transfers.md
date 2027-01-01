@@ -50,7 +50,7 @@ A bank that lost its store answers `404` for a leg that it had applied. Taken as
 - A missing leg counts as never received only if the reply carries the saved ID. Another ID, none, or an invalid one leads to a manual review.
 - Without a saved ID, a missing leg counts as never received only if the bank has never sent an ID and the run of the payment is still active. This covers banks without store IDs. An ended run can mean that the API came back on another host, together with a new bank, so a missing leg of its payments needs a manual review. Once a bank has sent one, a later reply without it does not bring the old rule back, also after a restart of the API, and transfers from before its first ID need a manual review.
 - A leg that is found counts in any store, since it is the bank's own record. The trace shows the ID of each reply.
-- FinSim asks a bank for its ID only when it has heard nothing from it since the API started, outside any database transaction. A delayed response from an earlier call cannot overwrite a newer observation.
+- FinSim asks a bank for its ID only when it has heard nothing from it since the API started, and each time before `resolve` sends the compensation of an ATM withdrawal to a bank [without `STATUS_QUERY`](0002-atm-participant-and-partial-dispense.md#7-replaced-stores), outside any database transaction. A delayed response from an earlier call cannot overwrite a newer observation.
 
 #### Retrying the same leg
 

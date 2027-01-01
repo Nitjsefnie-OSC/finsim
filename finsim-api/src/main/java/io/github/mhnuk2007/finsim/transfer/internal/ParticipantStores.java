@@ -6,6 +6,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispens
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.ReplacedStoreException;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -47,16 +48,24 @@ final class ParticipantStores {
   }
 
   /**
-   * Fails unless the store may still be the one from before the debit, for a credit that is sent
-   * without a status query. The rules are those for a missing leg.
+   * Fails if it is already known that no answer can show the store from before the debit. Together
+   * with {@link #requireStoreOfDebit} these are the rules for a missing leg, for a credit that is
+   * sent without a status query.
    */
-  void requireStoreOfDebit(Institution institution, String storeId) {
+  void requireProvableStore(Institution institution, String storeId) {
     if (storeId == null) {
       withoutStoreId(institution, Optional.empty());
-      return;
     }
+  }
+
+  /**
+   * Asks the institution for its store ID now, and fails unless it is the one from before the
+   * debit. An ID that was heard earlier, or none, can be that of a store that has been replaced
+   * since.
+   */
+  void requireStoreOfDebit(Institution institution, String storeId) {
     String storeIdNow = participantClient.askStoreId(institution.baseUrl());
-    if (!storeId.equals(storeIdNow)) {
+    if (!Objects.equals(storeId, storeIdNow)) {
       throw new ReplacedStoreException(storeId, storeIdNow);
     }
   }
