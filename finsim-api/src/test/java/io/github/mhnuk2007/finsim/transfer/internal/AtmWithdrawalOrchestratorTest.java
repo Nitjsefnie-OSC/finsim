@@ -458,6 +458,26 @@ class AtmWithdrawalOrchestratorTest {
     verify(participantClient, never()).dispenseCash(any(), any(), any());
   }
 
+  @Test
+  @DisplayName("A compensation that FinSim itself did not send to the bank can still be sent")
+  void aCompensationRefusedByFinSimIsSentLater() {
+    when(faultService.evaluateOutboundCall(any(), any())).thenReturn(FaultDecision.none());
+    String txId = "tx-atm-563-routing";
+    Transfer transfer = unknownAtmTransfer(txId, PendingAction.COMPENSATE_UNFULFILLED, "200.00");
+    AtmWithdrawalEntity withdrawal =
+        AtmWithdrawalEntity.initiate(txId, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+    withdrawal.recordOutcome(
+        "PARTIALLY_DISPENSED", new BigDecimal("80.00"), new BigDecimal("120.00"), null, NOW);
+    when(participantClient.applyLeg(any(), any(), any()))
+        .thenReturn(
+            ParticipantClient.PaymentCallOutcome.rejected("ROUTING_ERROR", "Address not allowed"))
+        .thenReturn(ParticipantClient.PaymentCallOutcome.completed("adj-120"));
+
+    assertThat(orchestrator.resolve(transfer, withdrawal).isNeedsManualReview()).isTrue();
+    assertThat(orchestrator.resolve(transfer, withdrawal).getState())
+        .isEqualTo(TransferState.COMPLETED);
+  }
+
   private static Transfer unknownAtmTransfer(
       String txId, PendingAction pendingAction, String amount) {
     return Transfer.reconstitute(

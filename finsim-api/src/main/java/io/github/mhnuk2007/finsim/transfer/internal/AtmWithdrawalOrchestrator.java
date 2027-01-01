@@ -9,6 +9,7 @@ import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.PostingDirection;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
+import io.github.mhnuk2007.finsim.core.StageEntry;
 import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
@@ -923,22 +924,29 @@ public class AtmWithdrawalOrchestrator {
    * Asks the bank for the compensation before it is sent, also the first time. It names no debit
    * that a new store could miss, so a bank that lost the debit would pay it out. A bank without
    * {@code STATUS_QUERY} is asked for its store ID instead, each time. It gets the credit under the
-   * same key again, so the store that already has it does not pay it twice.
+   * same key again, so the store that already has it does not pay it twice. A credit that the bank
+   * has rejected is never sent again: only the bank's own record of it can still settle the
+   * withdrawal.
    */
   private Transfer resolvePendingCompensation(
       Transfer transfer, AtmWithdrawalEntity withdrawal, Institution fromInst) {
     if (traceRecorder != null) {
       traceRecorder.recordStage(transfer.getId(), "compensate_unfulfilled", clock.instant());
     }
-    Optional<LegResponsePayload> creditOpt =
-        fromInst.capabilities().contains(Capability.STATUS_QUERY)
-            ? queryPaymentLegSafe(
-                transfer,
-                "compensate_unfulfilled",
-                fromInst,
-                withdrawal.getAdjustmentTransactionId(),
-                "CREDIT")
-            : checkStoreBeforeUnaskedCredit(transfer, fromInst);
+    boolean rejectedBefore = bankRejectedCompensation(transfer);
+    Optional<LegResponsePayload> creditOpt;
+    if (fromInst.capabilities().contains(Capability.STATUS_QUERY)) {
+      creditOpt =
+          queryPaymentLegSafe(
+              transfer,
+              "compensate_unfulfilled",
+              fromInst,
+              withdrawal.getAdjustmentTransactionId(),
+              "CREDIT");
+    } else {
+      creditOpt =
+          rejectedBefore ? Optional.empty() : checkStoreBeforeUnaskedCredit(transfer, fromInst);
+    }
     if (creditOpt == null) {
       return transfer;
     }
@@ -978,6 +986,17 @@ public class AtmWithdrawalOrchestrator {
       return transfer;
     }
 
+    if (rejectedBefore) {
+      transfer.updateResolutionStatus(PendingAction.COMPENSATE_UNFULFILLED, true, clock.instant());
+      transfer.recordStage(
+          "compensate_unfulfilled",
+          StageOutcome.FAILED,
+          "Compensating credit not sent again: the issuing bank has rejected it",
+          clock.instant());
+      persistTransfer(transfer);
+      return transfer;
+    }
+
     // 404 on adjustment credit, or no status query -> send with exact same adjustmentIdempotencyKey
     return dispatchCompensationCredit(
         transfer,
@@ -986,6 +1005,21 @@ public class AtmWithdrawalOrchestrator {
         withdrawal.getUnfulfilledAmount(),
         completeWhenCredited,
         failureReason);
+  }
+
+  /**
+   * Whether the history has a rejection of the compensation, which {@link
+   * #handleCompensationOutcome} saves with its reason code. A {@code ROUTING_ERROR} is FinSim's own
+   * refusal to call the bank's address, so the bank never got that credit.
+   */
+  private static boolean bankRejectedCompensation(Transfer transfer) {
+    return transfer.getStageHistory().stream()
+        .filter(entry -> "compensate_unfulfilled".equals(entry.stage()) && entry.details() != null)
+        .map(StageEntry::details)
+        .anyMatch(
+            details ->
+                details.startsWith("[reasonCode=")
+                    && !details.startsWith("[reasonCode=" + ReasonCode.ROUTING_ERROR.code() + "]"));
   }
 
   /** Empty if the credit may go out, or {@code null} with the transfer saved as still UNKNOWN. */

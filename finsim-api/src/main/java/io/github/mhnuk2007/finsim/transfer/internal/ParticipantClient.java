@@ -331,16 +331,21 @@ public class ParticipantClient {
 
   /** A leg or dispense is missing from a store that is not known to be the one before the debit. */
   static final class ReplacedStoreException extends RestClientException {
+    /** Without both IDs, the participant sends an invalid one now. */
     ReplacedStoreException(String expected, String actual) {
       super(
           "The participant's store was %s before the debit and is %s now, so a missing leg does not prove that it was never received"
-              .formatted(describe(expected), describe(actual)));
+              .formatted(
+                  describe(expected),
+                  expected == null && actual == null
+                      ? "sent with an invalid ID"
+                      : describe(actual)));
     }
 
     /** The participant has never sent an ID, and the run of the payment has ended. */
     ReplacedStoreException() {
       super(
-          "The participant has never sent a store ID and the simulation run of this payment has ended, so a missing leg does not prove that it was never received");
+          "FinSim has heard no store ID from the participant and the simulation run of this payment has ended, so a missing leg does not prove that it was never received");
     }
 
     private static String describe(String storeId) {
@@ -357,7 +362,7 @@ public class ParticipantClient {
     String participant = normalizeUrl(baseUrl);
     if (!storeIds.containsKey(participant)) {
       try {
-        askStoreId(participant);
+        askHealth(participant);
       } catch (RuntimeException ex) {
         log.debug("No store ID from {}: {}", participant, ex.getMessage());
       }
@@ -369,18 +374,32 @@ public class ParticipantClient {
     return storeIds.get(participant).id();
   }
 
-  /** Asks a participant for its store ID now. Returns {@code null} if its answer has none. */
-  String askStoreId(String baseUrl) {
+  /** As {@link #storeId}, but never asks the participant. */
+  String knownStoreId(String baseUrl, Supplier<String> lastSaved) {
+    HeardStoreId heard = storeIds.get(normalizeUrl(baseUrl));
+    return heard != null ? heard.id() : lastSaved.get();
+  }
+
+  /** Asks a participant for its health now. Fails unless it names the store {@code expected}. */
+  void requireStoreNow(String baseUrl, String expected) {
+    HttpHeaders reply = askHealth(baseUrl);
+    String storeId = storeIdIn(reply);
+    if (expected == null && storeId != null) {
+      throw new ReplacedStoreException(null, storeId);
+    }
+    requireStore(expected, reply);
+  }
+
+  private HttpHeaders askHealth(String baseUrl) {
     String url = normalizeUrl(baseUrl) + "/finsim/v1/institution/health";
     validateTargetSafety(url);
-    return storeIdIn(
-        restClient
-            .get()
-            .uri(url)
-            .retrieve()
-            .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
-            .toBodilessEntity()
-            .getHeaders());
+    return restClient
+        .get()
+        .uri(url)
+        .retrieve()
+        .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+        .toBodilessEntity()
+        .getHeaders();
   }
 
   private ClientHttpResponse rememberStoreId(
@@ -440,16 +459,18 @@ public class ParticipantClient {
       }
       ParticipantErrorPayload error = paymentError(ex);
       if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
-        requireStore(expectedStoreId, ex);
+        requireStore(expectedStoreId, ex.getResponseHeaders());
         return Optional.empty();
       }
       throw new IndeterminateLegException("Participant 404 without a valid LEG_NOT_FOUND error");
     }
   }
 
-  private static void requireStore(String expected, RestClientResponseException reply) {
-    String storeId = storeIdIn(reply.getResponseHeaders());
-    if (expected != null && !expected.equals(storeId)) {
+  /** Without an expected ID the reply may have none, but not an invalid one: that names a store. */
+  private static void requireStore(String expected, HttpHeaders reply) {
+    String storeId = storeIdIn(reply);
+    boolean invalid = storeId == null && reply != null && reply.get(STORE_ID_HEADER) != null;
+    if (expected != null ? !expected.equals(storeId) : invalid) {
       throw new ReplacedStoreException(expected, storeId);
     }
   }
@@ -560,7 +581,7 @@ public class ParticipantClient {
       }
       ParticipantErrorPayload error = paymentError(ex);
       if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
-        requireStore(expectedStoreId, ex);
+        requireStore(expectedStoreId, ex.getResponseHeaders());
         return Optional.empty();
       }
       throw new IndeterminateAtmStatusException(

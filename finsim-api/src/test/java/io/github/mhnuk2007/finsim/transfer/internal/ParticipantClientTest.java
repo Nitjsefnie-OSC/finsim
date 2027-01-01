@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -729,6 +730,26 @@ class ParticipantClientTest {
 
     assertThat(storeId(client, "http://localhost:9001")).isNull();
     assertThat(storeId(client, "http://localhost:9001")).isNull();
+    mockServer.verify();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"two words", "store-1,store-2", ""})
+  void withAnInvalidStoreIdAMissingLegProvesNothing(String invalid) {
+    String dispense = "http://localhost:9005/finsim/v1/atm/dispenses/tx-563";
+    expectMissingLeg(invalid);
+    expectMissing(dispense, invalid);
+    expectHealth(HttpStatus.OK, invalid);
+
+    for (ThrowingCallable lookup :
+        List.<ThrowingCallable>of(
+            () -> client.queryLegStatus("http://localhost:9001", "tx-563", "DEBIT"),
+            () -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-563"),
+            () -> client.requireStoreNow("http://localhost:9001", null))) {
+      assertThatThrownBy(lookup)
+          .isInstanceOf(ParticipantClient.ReplacedStoreException.class)
+          .hasMessageContaining("sent with an invalid ID now");
+    }
     mockServer.verify();
   }
 
