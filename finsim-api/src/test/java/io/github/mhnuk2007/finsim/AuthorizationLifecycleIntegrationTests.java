@@ -38,6 +38,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -348,6 +349,44 @@ class AuthorizationLifecycleIntegrationTests {
     String lastRun = runId();
     lifecycle.resetToBaseline();
     assertThat(get(AUTHORIZATIONS + "/" + id).body()).contains(lastRun, "EXPIRED");
+  }
+
+  @Test
+  void eachRunThatHasAnAuthorizationCanBeReadWithItsOwnCaptures() throws Exception {
+    String id = authorize("PT2H");
+    String snapshotId = lifecycle.captureSnapshot("no capture yet", null).snapshotId();
+    List<String> runs = new ArrayList<>();
+    List<String> captures = new ArrayList<>();
+    for (String amount : List.of("10", "20", "30")) {
+      if (!runs.isEmpty()) {
+        lifecycle.restoreSnapshot(snapshotId);
+      }
+      runs.add(runId());
+      captures.add(
+          authorizations
+              .capture(id, "capture-001", new CaptureRequest(amount, false))
+              .captureTransferId());
+    }
+    String path = AUTHORIZATIONS + "/" + id;
+    assertThat(JsonPath.<String>read(get(path).body(), "$.simulationRunId")).isEqualTo(runs.get(2));
+
+    for (boolean ended : List.of(false, true)) {
+      if (ended) {
+        lifecycle.resetToBaseline();
+      }
+      for (int run = 0; run < runs.size(); run++) {
+        var answer = get(path + "?simulationRunId=" + runs.get(run));
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<String>read(answer.body(), "$.simulationRunId"))
+            .isEqualTo(runs.get(run));
+        assertThat(JsonPath.<String>read(answer.body(), "$.capturedAmount"))
+            .isEqualTo((run + 1) + "0.00000000");
+        assertThat(JsonPath.<List<String>>read(answer.body(), "$.captureTransferIds"))
+            .containsExactly(captures.get(run));
+      }
+    }
+    // The active run does not have it, and no other run answers in its place.
+    assertThat(get(path + "?simulationRunId=" + runId()).statusCode()).isEqualTo(404);
   }
 
   @Test
