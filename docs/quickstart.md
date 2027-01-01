@@ -1,6 +1,6 @@
 # Quickstart
 
-> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V23`).**
+> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V24`).**
 > The database, FinSim platform API, institution registry, payment transfer orchestration (`POST /api/v1/networks/{networkId}/transfers`), paginated transfer history (`GET /api/v1/transfers`), ATM withdrawal orchestration (`POST /api/v1/networks/{networkId}/atm/withdrawals`), reconciliation resolution (`POST /api/v1/transfers/{transactionId}/resolve`), trace recording (`GET /api/v1/transfers/{transactionId}/trace`), fault injection (`POST/GET/DELETE /api/v1/faults`), virtual clock API (`GET/POST /api/v1/clock*`), double-entry ledger core (`V9`), simulation snapshot/reset engine (`V10`, `/api/v1/simulations/*`), platform-managed card authorizations (`V11`, `/api/v1/authorizations*`), property-based chaos testing (#24), CLI commands, Web Simulation Cockpit (`web/`), four sample banks (Java, Python, Node.js, Go), and the Java sample ATM (`atm-01`) are **runnable today**.
 > Track remaining Milestone 2 work and open correctness/usability/performance issues in [Master Tracker #300](https://github.com/mhnuk2007/finsim/issues/300), [milestone-1-issues.md](milestone-1-issues.md), and [good-first-issues.md](good-first-issues.md).
 
@@ -119,7 +119,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Flyway applies database migrations from `V1__baseline.sql` through `V23__authorization_id_index.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
+Flyway applies database migrations from `V1__baseline.sql` through `V24__simulation_ended_runs.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
 
 ---
 
@@ -396,7 +396,7 @@ Expect a timeout, a status lookup confirming the existing credit and `COMPLETED`
 
 If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A CLI transfer without `--idempotency-key` generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`.
 
-Once the transfer is `COMPLETED`, repeat the identical command in the **same simulation run**. After a reset or restore, the same key can start a new payment. If you receive `409 CONCURRENT_MODIFICATION`, retrieve the original transfer and check [stale payment recovery](known-limitations.md#stale-payment-recovery) before acting.
+Once the transfer is `COMPLETED`, repeat the identical command in the **same simulation run**. After a reset or restore, the same key can start a new payment. An API client prevents that with the header `FinSim-Simulation-Run`: the server refuses the request when that run is not active. If you receive `409 CONCURRENT_MODIFICATION`, retrieve the original transfer and check [stale payment recovery](known-limitations.md#stale-payment-recovery) before acting.
 
 ```bash
 finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json

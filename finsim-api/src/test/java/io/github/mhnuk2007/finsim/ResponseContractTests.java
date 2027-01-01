@@ -166,6 +166,27 @@ class ResponseContractTests {
   }
 
   @Test
+  @DisplayName("Issue #563: the refusal of a request for an ended run matches the contract")
+  void refusalForAnEndedRunMatchesTheContract() throws Exception {
+    String run = lifecycleService.status().activeRunId();
+    lifecycleService.resetToBaseline();
+    HttpResponse<String> response =
+        http.send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + TRANSFERS))
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", "contract-ended")
+                .header("FinSim-Simulation-Run", run)
+                .POST(BodyPublishers.ofString(TRANSFER.formatted("10")))
+                .build(),
+            BodyHandlers.ofString());
+    JsonNode refused = check("createTransfer", 409, response);
+
+    JsonNode documented = CONTRACT.at("/components/schemas/Error/properties");
+    assertThat(refused.propertyNames()).allMatch(documented::has);
+    assertThat(refused.get("runEndedBy").asString()).isEqualTo("RESET");
+  }
+
+  @Test
   @DisplayName("Issue #361: reset, restore and clock responses match the contract, failed or not")
   void simulationResponsesMatchTheContract() throws Exception {
     String advance = "/api/v1/clock/advance";

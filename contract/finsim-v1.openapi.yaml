@@ -329,12 +329,15 @@ paths:
         does not establish its outcome. Retrieve the original transfer where possible. Retry an
         identical request only with the original key in the same simulation run: after a reset
         or a restore the same key starts a new payment, so verify the original outcome first.
+        With `FinSim-Simulation-Run` a retry cannot reach another run: it answers
+        `409 SIMULATION_RUN_ENDED` instead.
       parameters:
         - name: networkId
           in: path
           required: true
           schema: { type: string }
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ExpectedSimulationRun"
       requestBody:
         required: true
         content:
@@ -369,7 +372,9 @@ paths:
             (`CONCURRENT_MODIFICATION`): the payment may have been made. Retry the
             identical request only with the original key in the same simulation run.
             If the active run has changed, verify the original outcome before
-            submitting another payment.
+            submitting another payment. Or the run in `FinSim-Simulation-Run` is not
+            the active one (`SIMULATION_RUN_ENDED`), or a lifecycle transition is in
+            progress (`SIMULATION_BUSY`): this request changed and sent nothing.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -389,6 +394,7 @@ paths:
           required: true
           schema: { type: string }
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ExpectedSimulationRun"
       requestBody:
         required: true
         content:
@@ -421,7 +427,10 @@ paths:
             changed the withdrawal while this one ran (`CONCURRENT_MODIFICATION`):
             cash may have been dispensed. Retry the identical request only with the
             original key in the same simulation run. If the active run has changed,
-            verify the original outcome before submitting another withdrawal.
+            verify the original outcome before submitting another withdrawal. Or the
+            run in `FinSim-Simulation-Run` is not the active one
+            (`SIMULATION_RUN_ENDED`), or a lifecycle transition is in progress
+            (`SIMULATION_BUSY`): this request changed and sent nothing.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -935,6 +944,7 @@ paths:
         Funds of a payment or withdrawal that is still in progress or `UNKNOWN` are not available. Resolve it first.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ExpectedSimulationRun"
       requestBody:
         required: true
         content:
@@ -961,7 +971,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Key conflict or simulation busy.
+          description: Key conflict, simulation busy, or the run in `FinSim-Simulation-Run` is not active (`SIMULATION_RUN_ENDED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1023,12 +1033,14 @@ paths:
       summary: Capture all or part of the remaining card hold.
       description: |
         Defaults to capturing the remaining hold. With finalCapture enabled, the uncaptured remainder is released. A rejected or UNKNOWN transfer preserves the hold. Resolve an UNKNOWN capture using its transfer ID and the transfer resolve endpoint.
+        With a restored snapshot the active run can have a copy of a hold under the same ID. This works only on the active copy; `FinSim-Simulation-Run` refuses a request that was meant for the hold of an ended run.
       parameters:
         - name: authorizationId
           in: path
           required: true
           schema: { type: string }
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ExpectedSimulationRun"
       requestBody:
         required: false
         content:
@@ -1051,7 +1063,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Key conflict, terminal or expired authorization, unresolved capture, or simulation busy.
+          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the run in `FinSim-Simulation-Run` is not active (`SIMULATION_RUN_ENDED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1073,12 +1085,14 @@ paths:
       summary: Release the uncaptured card hold.
       description: |
         Earlier settled captures remain in place. A pending capture must be reconciled before voiding.
+        With a restored snapshot the active run can have a copy of a hold under the same ID. This works only on the active copy; `FinSim-Simulation-Run` refuses a request that was meant for the hold of an ended run.
       parameters:
         - name: authorizationId
           in: path
           required: true
           schema: { type: string }
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ExpectedSimulationRun"
       responses:
         "200":
           description: Authorization voided or original void replayed.
@@ -1096,7 +1110,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Key conflict, terminal or expired authorization, unresolved capture, or simulation busy.
+          description: Key conflict, terminal or expired authorization, unresolved capture, simulation busy, or the run in `FinSim-Simulation-Run` is not active (`SIMULATION_RUN_ENDED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1332,6 +1346,17 @@ components:
       required: true
       description: Client-chosen unique key. Same key and same body returns the original response; same key and different body returns 409.
       schema: { type: string, minLength: 8, maxLength: 128 }
+    ExpectedSimulationRun:
+      name: FinSim-Simulation-Run
+      in: header
+      required: false
+      description: |
+        Execute the request only in this simulation run. If another run is active, the answer is
+        `409 SIMULATION_RUN_ENDED`, and nothing was changed or sent to a participant. An empty, blank
+        or longer value is refused with `400 INVALID_REQUEST`. Without the header the request goes to
+        whichever run is active, where a key of an earlier run is new. To retry safely across a reset,
+        a restore or a restart, keep the run ID together with the `Idempotency-Key` and send both again.
+      schema: { type: string, minLength: 1, maxLength: 64 }
     TransactionId:
       name: transactionId
       in: path
@@ -1915,12 +1940,21 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, CONCURRENT_MODIFICATION, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, CONCURRENT_MODIFICATION, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SIMULATION_RUN_ENDED, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
         stage: { type: [string, "null"] }
         emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }
         traceId: { type: [string, "null"] }
         transferId: { type: string, description: Capture transfer requiring reconciliation. }
+        runEndedBy:
+          type: string
+          enum: [RESET, SNAPSHOT_RESTORE, RECOVERY]
+          description: |
+            Only with `SIMULATION_RUN_ENDED`: what ended the run that the request named. After `RESET`
+            and `SNAPSHOT_RESTORE` somebody closed the run on purpose. `RECOVERY` means that the server
+            started again or does not know the run: an earlier attempt may have moved money, so verify
+            its outcome before sending a new request.
+        activeRunId: { type: string, description: Only with `SIMULATION_RUN_ENDED`. The run that is active now. }
 
     NetworkDirectory:
       type: object
