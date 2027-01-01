@@ -86,11 +86,11 @@ export default function UnknownReconciliationPage() {
           After a reset or restore the same key can start a new payment.
         </p>
         <p>
-          For a stale <code>IN_PROGRESS</code> transfer, first confirm the original worker has stopped.
-          If it can still act, pause recovery and preserve the trace and journal evidence.
-          See the{" "}
+          Resolve can claim a stale <code>IN_PROGRESS</code> transfer. If the original request
+          still runs, it moves no more money or cash. While a call to a bank or an ATM is under
+          way, Resolve leaves the transfer alone. See the{" "}
           <a className="underline" href={`${REPO_BLOB}/docs/known-limitations.md#stale-payment-recovery`}>
-            concurrent recovery risk (#585)
+            two cases in which a call can still arrive late
           </a>.
         </p>
         <p>Save the transaction ID. For an uncertain debit, check the sender first. For a confirmed debit with a missing credit reply, check the recipient. Resolve uses the existing transfer. A new key can start a separate payment.</p>

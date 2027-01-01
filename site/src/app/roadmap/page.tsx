@@ -269,12 +269,6 @@ export default function RoadmapPage() {
               <code className="font-mono text-[var(--ink)]">FINSIM_ADMIN_TOKEN</code> (#388). See the{" "}
               <a href={`${REPO_BLOB}/docs/known-limitations.md`} className="underline">known limitations</a>.</p>
             <p>Milestone 1 is complete. Milestone 2 is active. Milestone 3 remains planned.</p>
-            <p>
-              A separate release risk is tracked in{" "}
-              <a className="underline" href={`${REPO_ISSUES}/585`}>#585</a>.
-              A payment worker can resume after recovery has taken over and duplicate a financial effect.
-              This issue is outside the 38 tracker items.
-            </p>
           </section>
           <div>
             <h2 className="type-heading text-[var(--emerald)]">

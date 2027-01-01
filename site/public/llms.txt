@@ -22,7 +22,7 @@
 
 Milestone 1 is complete and Milestone 2 is in progress (**28/38 — 73.7%** on tracker `#300` as of 1 January 2027). Independent banks keep their own balances across platform resets. Full snapshot restore requires the original JVM boot. The browser demo uses tab-local state.
 
-A `409 CONCURRENT_MODIFICATION` leaves the outcome uncertain. Check the original transfer. Only retry a keyed payment with the same payload and key in the same run. After reset or restore, the key can start a new payment. Avoid resolving stale `IN_PROGRESS` work while the original worker could still act. [Issue #585](https://github.com/mhnuk2007/finsim/issues/585) tracks the duplicate payment risk separately from the 38 items.
+A `409 CONCURRENT_MODIFICATION` leaves the outcome uncertain. Check the original transfer. Only retry a keyed payment with the same payload and key in the same run. After reset or restore, the key can start a new payment. A payment request that `resolve` has overtaken moves no more money or cash. Known limitations name two cases in which a call can still arrive late.
 
 - [Known limitations](https://github.com/mhnuk2007/finsim/blob/main/docs/known-limitations.md)
 - [Implemented and proposed APIs](https://github.com/mhnuk2007/finsim/blob/main/docs/api-catalogue.md)

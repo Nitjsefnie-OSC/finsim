@@ -111,6 +111,8 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 
 *(Safety rationale: unlike bank-to-bank `RETRY_CREDIT` in [ADR 0001](0001-resolving-unknown-transfers.md), `/resolve` never re-sends a physical dispense command on ATM `404`, because ejecting cash asynchronously after a customer session timed out creates real-world loss. Instead, `404` on ATM status proves `$0` dispensed and triggers full compensation.)*
 
+- **No dispense after a compensation:** a withdrawal follows the [ownership rule of ADR 0001](0001-resolving-unknown-transfers.md#who-may-move-the-money-of-a-transfer). A first request that `/resolve` has overtaken does not send its dispense, also when a simulated delay ends later. While a dispense is under way, `/resolve` does not take the withdrawal over, so it neither asks for the dispense nor compensates it. Once the dispense has been answered or has timed out, the table above applies. Its `404` row takes the ATM's answer as final: a dispense command that reaches the ATM only after that answer, from the network or from another API process, can still pay out cash for a compensated withdrawal. ADR 0001 names both cases. FinSim saves the physical outcome, with `COMPENSATE_UNFULFILLED` as the pending action of an `UNKNOWN` withdrawal, before it sends the compensating `CREDIT`.
+
 - **Trace events:** Record `WITHDRAWAL_REQUESTED`, `DEBIT_COMMITTED`, `DISPENSE_STATUS_CONFIRMED`, and `COMPENSATING_CREDIT_POSTED` via `TransferTraceRecorder` (`STAGE`, `OUTBOUND_CALL`, `FAULT_INJECTED`, `STATE_CHANGE`) tied to `transfers(id)`.
 
 ### 6. Fault simulation, Compose stacks, and SSRF allowlists

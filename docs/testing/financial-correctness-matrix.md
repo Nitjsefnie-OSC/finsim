@@ -53,7 +53,7 @@ Each row inherits section 1. Use the named suite fixture where amounts differ fr
 | FC-009d | Race a hold with a payment or ATM debit after admission and before the participant applies it. Repeat with a lost reply and a stop after dispatch | Refuse the hold that needs the debit's funds, in both orders. One applied debit, one journal effect, equal participant and ledger balances after recovery | Q |
 | FC-009c | Destination rejects capture after source debit | Verify reversal, no successful capture posting and original hold preserved until eligible release | H |
 | FC-010a | Interrupt after remote credit or during local finalization | Recover original participant identities, fence stale owner, one capture journal and no second applied debit or credit | H. Gap — independently observe effects across a full process kill |
-| FC-010b | Leave stale IN_PROGRESS after settlement journal, race recovery | Healthy owner cannot be reclaimed. One claimant wins stale work. Existing journal is not posted again | S covers an existing settlement. [#585](https://github.com/mhnuk2007/finsim/issues/585) remains open when the original request resumes after recovery. |
+| FC-010b | Leave stale IN_PROGRESS after settlement journal, race recovery | Healthy owner cannot be reclaimed. One claimant wins stale work. Existing journal is not posted again | S covers an existing settlement, and O an original request that goes on during or after recovery. |
 | FC-015a | Snapshot, restore or reset, then reuse a key in a new run | Verify pinned run, restored balances, reservations and deterministic fault outcomes. Original run stays auditable. New run identity is independent | R, M, L |
 | FC-015b | Corrupt checksum, foreign boot or failed restore | Reject incompatible snapshot. Distinguish pre-commit abort from post-commit FAILED_RESTORE. Block financial work in failed state until reset recovery | R |
 | FC-016 | Attempt unbalanced, cross-currency or destructive journal writes | Invalid writes leave no committed changes. Check Java and PostgreSQL enforcement separately. Valid multi-currency entries balance within each currency | L |
@@ -81,7 +81,7 @@ For FC-026 freeze both legal tuples before execution. In order (winner, source c
 
 These cases exercise distinct operations. Keep FC-007b for simultaneous admission of one command. For commerce stale ownership and delayed requests after an absent lookup, reuse [ADR 0012](https://github.com/mhnuk2007/finsim/pull/461) CM-017–020, CM-024 and CM-041 with [ADR 0010](https://github.com/mhnuk2007/finsim/pull/459) §4. A coordinated pause does not prove process death.
 
-**Open regression outside the baseline cases ([#585](https://github.com/mhnuk2007/finsim/issues/585)).** Pause the original request before settlement or ATM dispatch. Let recovery finish, record the journal, balances and dispense calls, then resume the original request. Assert no additional settlement or cash dispatch after compensation. Repeat the original keyed request in the same run and check again. The replay checks in [#583](https://github.com/mhnuk2007/finsim/pull/583) alone cannot detect effects that happened before replay.
+**Regression outside the baseline cases ([#585](https://github.com/mhnuk2007/finsim/issues/585)).** `ExecutionOwnershipTests` (O) covers it with participant doubles and a stale threshold of zero. To repeat it on a running stack, pause the original request before settlement or ATM dispatch. Let recovery finish, record the journal, balances and dispense calls, then resume the original request. Assert no additional settlement or cash dispatch after compensation. Repeat the original keyed request in the same run and check again. The replay checks in [#583](https://github.com/mhnuk2007/finsim/pull/583) alone cannot detect effects that happened before replay.
 
 ## 4. Proposed M3 extensions
 
@@ -133,6 +133,7 @@ From the repository root use JDK 21 and a working Docker environment for Postgre
   --tests '*.HoldProtectionIntegrationTests' \
   --tests '*.HoldAdmissionIntegrationTests' \
   --tests '*.StaleInProgressRecoveryIntegrationTests' \
+  --tests '*.ExecutionOwnershipTests' \
   --tests '*.DoubleEntryLedgerIntegrationTests' \
   --tests '*.SimulationLifecyclePersistenceIntegrationTests' \
   --tests '*.SimulationMultiRunScenarioIntegrationTests' \
@@ -175,6 +176,7 @@ These methods are entry points into the suites at the reviewed revision. Read th
 | P | [HoldProtectionIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/HoldProtectionIntegrationTests.java) | `protectsHoldsFromOrdinaryDebits` |
 | Q | [HoldAdmissionIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/HoldAdmissionIntegrationTests.java) | `admittedDebitKeepsItsFunds`, `lostAnswerKeepsTheFunds`, `stopAfterDispatchKeepsTheFunds` |
 | S | [StaleInProgressRecoveryIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/StaleInProgressRecoveryIntegrationTests.java) | `concurrentClaimAllowsOnlyOneWinner`, `recoversStaleInProgressAfterSettleJournalWithoutDuplicatePostings` |
+| O | [ExecutionOwnershipTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/ExecutionOwnershipTests.java) | `overtakenBeforeTheCall`, `callOnItsWayIsNotOvertaken`, `failedSaveOfAWithdrawalPostsNothing` |
 | L | [DoubleEntryLedgerIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/DoubleEntryLedgerIntegrationTests.java) | `databaseConstraintTriggerRejectsRawSqlUnbalancedEntry`, `thousandRandomizedTransfersPassAuditEquivalence` |
 | R | [SimulationLifecyclePersistenceIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/SimulationLifecyclePersistenceIntegrationTests.java) | `captureAndRestoreReproducesDeterministicStateAndIsolatesIdempotencyKeys`, `preCommitAbortVsPostCommitFailedRestoreAndResetRecovery` |
 | M | [SimulationMultiRunScenarioIntegrationTests](../../finsim-api/src/test/java/io/github/mhnuk2007/finsim/SimulationMultiRunScenarioIntegrationTests.java) | `fiftyConsecutiveRandomizedScenariosMaintainIsolationAndBalances`, `equivalentSeedsFromRestoredSnapshotProduceIdenticalOutcomes` |
