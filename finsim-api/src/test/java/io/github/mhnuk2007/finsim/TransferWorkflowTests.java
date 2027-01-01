@@ -1415,4 +1415,37 @@ class TransferWorkflowTests {
         """,
         txId);
   }
+
+  @Test
+  void overtakenPaymentIsPostedOnce() throws Exception {
+    for (String leg : List.of("DEBIT", "CREDIT")) {
+      when(participantClient.queryLegStatus(any(), any(), eq(leg)))
+          .thenAnswer(
+              call ->
+                  Optional.of(
+                      new ParticipantClient.LegResponsePayload(
+                          call.getArgument(1), leg, "COMPLETED", null, "ack", "SYNTHETIC")));
+    }
+    when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-debit")), any()))
+        .thenReturn(PaymentCallOutcome.completed("deb"));
+    var txId = new AtomicReference<String>();
+    var resolved = new AtomicReference<Map<String, Object>>();
+    when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-credit")), any()))
+        .thenAnswer(
+            call -> {
+              String id = call.<ParticipantClient.LegRequestPayload>getArgument(2).transactionId();
+              txId.set(id);
+              jdbc.update(
+                  "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
+                  id);
+              postResolve(id);
+              resolved.set(financialEffects(id));
+              return PaymentCallOutcome.completed("cred");
+            });
+    postTransfer(
+        "sandbox",
+        randomKey(),
+        transferJson("bank-a", "ACC-1", "bank-b", "ACC-2", "100.00", "REF"));
+    assertThat(financialEffects(txId.get())).isEqualTo(resolved.get());
+  }
 }

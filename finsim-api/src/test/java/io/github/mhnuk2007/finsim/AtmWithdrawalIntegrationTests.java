@@ -748,4 +748,55 @@ class AtmWithdrawalIntegrationTests {
     assertThat(firstResponse.get("status")).isEqualTo("DIAGNOSTICS_PENDING");
     assertThat(secondResponse.get("status")).isEqualTo("DISPENSED");
   }
+
+  @Test
+  void delayedDispenseIsNotSentOnceTheWithdrawalIsCompensated() throws Exception {
+    when(participantClient.applyLeg(any(), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("ack"));
+    when(participantClient.queryLegStatus(any(), any(), eq("DEBIT")))
+        .thenAnswer(
+            call ->
+                Optional.of(
+                    new LegResponsePayload(
+                        call.getArgument(1), "DEBIT", "COMPLETED", null, "ack", "SYNTHETIC")));
+    when(participantClient.queryAtmDispenseStatus(any(), any())).thenReturn(Optional.empty());
+    when(participantClient.dispenseCash(any(), any(), any()))
+        .thenAnswer(
+            call ->
+                AtmCallOutcome.completed(
+                    paidOut80Of200(
+                        call.<ParticipantClient.AtmDispenseRequestPayload>getArgument(2)
+                            .transactionId())));
+    faultService.register(
+        new io.github.mhnuk2007.finsim.faults.FaultRuleDto(
+            null,
+            "atm-01",
+            io.github.mhnuk2007.finsim.sim.FaultType.DELAY,
+            5000,
+            1.0,
+            1,
+            null,
+            "ATM_DISPENSE",
+            null));
+    String key = randomKey();
+    var first =
+        java.util.concurrent.CompletableFuture.supplyAsync(
+            () -> {
+              try {
+                return postWithdrawal(key, "atm-01", "200.00");
+              } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+              }
+            });
+    Thread.sleep(2000);
+    String id =
+        jdbc.queryForObject(
+            "select id from transfers where idempotency_key = ?", String.class, key);
+    jdbc.update(
+        "update transfers set updated_at = updated_at - interval '1 hour' where id = ?", id);
+    assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state")).isEqualTo("REJECTED");
+    first.join();
+    verify(participantClient, times(2)).applyLeg(any(), any(), any());
+    verify(participantClient, never()).dispenseCash(any(), any(), any());
+  }
 }
