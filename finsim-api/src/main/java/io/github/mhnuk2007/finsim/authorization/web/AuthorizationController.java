@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -113,8 +114,13 @@ public class AuthorizationController {
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(implementation = ErrorResponse.class)))
   })
-  public AuthorizationResponse get(@PathVariable String authorizationId) {
-    return service.get(authorizationId);
+  public AuthorizationResponse get(
+      @PathVariable String authorizationId,
+      @Parameter(description = "Read it in this run only") @RequestParam(required = false)
+          String simulationRunId) {
+    return simulationRunId == null
+        ? service.get(authorizationId)
+        : service.get(authorizationId, simulationRunId);
   }
 
   @PostMapping("/{authorizationId}/capture")

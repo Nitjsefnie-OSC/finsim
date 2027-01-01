@@ -166,6 +166,11 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
         });
   }
 
+  public AuthorizationResponse get(String id, String runId) {
+    return transactions.execute(
+        status -> response(runId, requireAuthorization(runId, id, true), null));
+  }
+
   public AuthorizationResponse capture(String id, String key, CaptureRequest request) {
     requireKey(key);
     BigDecimal requested =
