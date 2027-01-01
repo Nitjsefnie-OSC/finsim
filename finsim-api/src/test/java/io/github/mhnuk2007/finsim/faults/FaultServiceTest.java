@@ -119,7 +119,7 @@ class FaultServiceTest {
     uses.close();
     uses.close();
 
-    verify(repository, times(2)).incrementRemainingCount("f-4", NOW, NOW);
+    verify(repository, times(2)).incrementRemainingCount("f-4", rule.getInstanceId(), NOW);
   }
 
   @Test
@@ -157,7 +157,7 @@ class FaultServiceTest {
     assertThat(logged.list)
         .singleElement()
         .satisfies(event -> assertThat(event.getFormattedMessage()).contains("f-5"));
-    verify(repository).incrementRemainingCount("f-6", NOW, NOW);
+    verify(repository).incrementRemainingCount("f-6", second.getInstanceId(), NOW);
   }
 
   @Test
