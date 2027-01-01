@@ -101,6 +101,11 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   public AuthorizeResult authorize(String key, AuthorizeRequest request) {
+    return authorize(key, null, request);
+  }
+
+  /** As above, but only in {@code expectedRunId}, unless it is null. */
+  public AuthorizeResult authorize(String key, String expectedRunId, AuthorizeRequest request) {
     requireKey(key);
     if (request == null || request.money() == null) {
       throw error(400, INVALID_REQUEST, "An authorization request and money are required");
@@ -120,7 +125,7 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
     String fingerprint =
         fingerprint("AUTHORIZE", network, from, to, money, ttl, request.expiresAt());
 
-    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext, expectedRunId)) {
       String runId = permit.simulationRunId();
       Instant now = virtualClock.now();
       AuthorizeResult result;
@@ -173,12 +178,18 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   public AuthorizationResponse capture(String id, String key, CaptureRequest request) {
+    return capture(id, key, null, request);
+  }
+
+  /** As above, but only in {@code expectedRunId}, unless it is null. */
+  public AuthorizationResponse capture(
+      String id, String key, String expectedRunId, CaptureRequest request) {
     requireKey(key);
     BigDecimal requested =
         request != null && request.amount() != null ? amount(request.amount()) : null;
     boolean finalCapture = request != null && request.finalCapture();
     String fingerprint = fingerprint("CAPTURE", requested, finalCapture);
-    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext, expectedRunId)) {
       String runId = permit.simulationRunId();
       Instant now = virtualClock.now();
       CaptureStart start =
@@ -226,9 +237,14 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   public AuthorizationResponse voidAuthorization(String id, String key) {
+    return voidAuthorization(id, key, null);
+  }
+
+  /** As above, but only in {@code expectedRunId}, unless it is null. */
+  public AuthorizationResponse voidAuthorization(String id, String key, String expectedRunId) {
     requireKey(key);
     String fingerprint = fingerprint("VOID");
-    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+    try (var permit = SimulationRunContext.acquirePermitOrDefault(runContext, expectedRunId)) {
       String runId = permit.simulationRunId();
       Instant now = virtualClock.now();
       AuthorizationResponse result =
