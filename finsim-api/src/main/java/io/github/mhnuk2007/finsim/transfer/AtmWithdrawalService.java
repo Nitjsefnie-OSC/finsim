@@ -70,10 +70,17 @@ public class AtmWithdrawalService {
 
   public TransferExecutionResult executeWithdrawal(
       String networkId, String idempotencyKey, AtmWithdrawalRequest request) {
+    return executeWithdrawal(networkId, idempotencyKey, null, request);
+  }
+
+  /** As above, but only in {@code expectedRunId}, unless it is null. */
+  public TransferExecutionResult executeWithdrawal(
+      String networkId, String idempotencyKey, String expectedRunId, AtmWithdrawalRequest request) {
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    try (WorkPermit permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+    try (WorkPermit permit =
+        SimulationRunContext.acquirePermitOrDefault(runContext, expectedRunId)) {
       String runId = permit.simulationRunId();
 
       Optional<TransferEntity> existingOpt =
