@@ -3,6 +3,7 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 import io.github.mhnuk2007.finsim.core.StageEntry;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -51,6 +52,32 @@ public class TransferPersistenceHelper {
   @Transactional
   public void persistTransfer(Transfer transfer) {
     saveTransfer(transfer);
+  }
+
+  /**
+   * Saves the transfer together with {@code effects}: the journal entries, rows and events that may
+   * exist only while this request still owns the transfer.
+   *
+   * <p>The save is written first. It locks the row and fails if another request took the transfer
+   * over, so there is no time between that check and the effects.
+   */
+  @Transactional
+  public void persistTransfer(Transfer transfer, Runnable effects) {
+    persistTransfer(transfer);
+    transferRepository.flush();
+    effects.run();
+  }
+
+  /**
+   * Fails if another request took the transfer over. Otherwise whoever has read the transfer before
+   * can no longer claim or save it. {@link OwnedCalls} runs it before each call.
+   */
+  @Transactional
+  public void renewOwnership(Transfer transfer, Instant now) {
+    if (transferRepository.renewOwnership(transfer.getId(), transfer.getVersion(), now) == 0) {
+      throw new ObjectOptimisticLockingFailureException(TransferEntity.class, transfer.getId());
+    }
+    transfer.incrementVersion();
   }
 
   private void saveTransfer(Transfer transfer) {

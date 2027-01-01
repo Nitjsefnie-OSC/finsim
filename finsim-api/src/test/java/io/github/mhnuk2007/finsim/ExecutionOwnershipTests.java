@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,6 +31,7 @@ import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.MoneyDto;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.TransferNotResolvableException;
 import io.github.mhnuk2007.finsim.transfer.TransferService;
+import io.github.mhnuk2007.finsim.transfer.internal.OwnedCalls;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallOutcome;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispenseRequestPayload;
@@ -119,6 +121,7 @@ class ExecutionOwnershipTests {
 
   @MockitoBean ParticipantClient participantClient;
   @MockitoSpyBean TransferTraceRecorder recorder;
+  @MockitoSpyBean OwnedCalls ownedCalls;
   @Autowired TransferService transfers;
   @Autowired AtmWithdrawalService withdrawals;
   @Autowired FaultService faults;
@@ -321,6 +324,29 @@ class ExecutionOwnershipTests {
     assertThatThrownBy(this::transfer).isInstanceOf(OptimisticLockingFailureException.class);
 
     assertSettled(CREDITED, false);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("A request overtaken between two deliveries of a call sends no second one")
+  void overtakenBetweenTwoDeliveries(boolean atm) {
+    register(atm ? "ATM_DISPENSE" : "CREDIT", FaultType.DUPLICATE_DELIVERY);
+    doAnswer(
+            delivery -> {
+              Object answer = delivery.callRealMethod();
+              if (sent.contains(atm ? "dispense" : "credit")) {
+                doCallRealMethod().when(ownedCalls).send(any(), any());
+                resolveElsewhere();
+              }
+              return answer;
+            })
+        .when(ownedCalls)
+        .send(any(), any());
+
+    assertThatThrownBy(atm ? this::withdraw : this::transfer)
+        .isInstanceOf(OptimisticLockingFailureException.class);
+
+    assertSettled(atm ? PARTLY_PAID_OUT : CREDITED, atm);
   }
 
   @Test
