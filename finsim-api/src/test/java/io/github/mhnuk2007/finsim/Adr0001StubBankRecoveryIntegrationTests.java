@@ -557,6 +557,26 @@ class Adr0001StubBankRecoveryIntegrationTests {
   }
 
   @Test
+  void aCreditThatArrivesAfterTheLookupIsNotPaidBack() throws Exception {
+    addFault(bankBId, "TIMEOUT", "CREDIT", LOST_REPLY, 1);
+    String id = startUnknownTransfer("ACC-2");
+
+    // The lookup comes before the credit, and the credit sent again after it.
+    bankB.nextReply =
+        new StatusReply(
+            404,
+            """
+            {"code":"LEG_NOT_FOUND","message":"missing"}
+            """);
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(result.path("state").asText()).isEqualTo("COMPLETED");
+    assertThat(bankB.postKeys).containsExactly(id + "-credit", id + "-credit");
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
+    assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+  }
+
+  @Test
   void aBankThatStopsSendingItsIdIsNotTakenForOneWithoutAnId() throws Exception {
     bankA.storeId = "store-a-1";
     bankB.storeId = "store-b-1";
@@ -1270,6 +1290,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private final String alias;
     private final List<String> orderedStatusCalls;
     private final Map<String, BigDecimal> accounts = new HashMap<>();
+    private final Map<String, Map<String, Object>> idempotentRequests = new HashMap<>();
     private final Map<String, Map<String, Object>> idempotentResponses = new HashMap<>();
     private final Map<String, Map<String, Object>> legs = new HashMap<>();
     private final AtomicInteger debits = new AtomicInteger();
@@ -1318,6 +1339,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     synchronized void reset(Map<String, BigDecimal> initial) {
       accounts.clear();
       accounts.putAll(initial);
+      idempotentRequests.clear();
       idempotentResponses.clear();
       legs.clear();
       debits.set(0);
@@ -1332,6 +1354,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     synchronized Runnable replaceStore(String newStoreId, Map<String, BigDecimal> initial) {
       String oldStoreId = storeId;
       Map<String, BigDecimal> oldAccounts = Map.copyOf(accounts);
+      Map<String, Map<String, Object>> oldRequests = Map.copyOf(idempotentRequests);
       Map<String, Map<String, Object>> oldResponses = Map.copyOf(idempotentResponses);
       Map<String, Map<String, Object>> oldLegs = Map.copyOf(legs);
       reset(initial);
@@ -1339,6 +1362,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
       return () -> {
         synchronized (this) {
           reset(oldAccounts);
+          idempotentRequests.putAll(oldRequests);
           idempotentResponses.putAll(oldResponses);
           legs.putAll(oldLegs);
           storeId = oldStoreId;
@@ -1372,14 +1396,19 @@ class Adr0001StubBankRecoveryIntegrationTests {
       if ("POST".equals(exchange.getRequestMethod()) && "/finsim/v1/payments".equals(path)) {
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
         postKeys.add(key);
+        Map<String, Object> body =
+            MAPPER.readValue(exchange.getRequestBody().readAllBytes(), Map.class);
         Map<String, Object> existing = key != null ? idempotentResponses.get(key) : null;
         if (existing != null) {
-          writeJson(exchange, 200, existing);
+          if (body.equals(idempotentRequests.get(key))) {
+            writeJson(exchange, 200, existing);
+          } else {
+            writeJson(
+                exchange, 409, Map.of("code", "IDEMPOTENCY_CONFLICT", "message", "Other request"));
+          }
           return;
         }
 
-        Map<String, Object> body =
-            MAPPER.readValue(exchange.getRequestBody().readAllBytes(), Map.class);
         String txId = (String) body.get("transactionId");
         String dir = (String) body.get("direction");
         String acc = (String) body.get("accountReference");
@@ -1422,6 +1451,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
         leg.put("provenance", "SYNTHETIC");
         legs.put(txId + ":" + dir, leg);
         if (key != null) {
+          idempotentRequests.put(key, body);
           idempotentResponses.put(key, leg);
         }
         writeJson(exchange, 201, leg);
