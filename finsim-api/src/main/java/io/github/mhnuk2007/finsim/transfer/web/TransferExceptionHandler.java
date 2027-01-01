@@ -118,8 +118,10 @@ public class TransferExceptionHandler {
         .body(
             new ErrorResponse(
                 ApiErrorCode.CONCURRENT_MODIFICATION.code(),
-                "Another request changed this transfer while this one ran, so this response does"
-                    + " not say how it ended. Read the transfer, or repeat the same request with"
-                    + " the same Idempotency-Key; a new key can pay twice."));
+                "Another request changed this transfer while this one was processed, so this"
+                    + " response does not establish its outcome. Retrieve the transfer where"
+                    + " possible. If this request had an Idempotency-Key, retry it only unchanged,"
+                    + " with the same key and in the same simulation run. If the active run has"
+                    + " changed, verify the original outcome before you submit another payment."));
   }
 }

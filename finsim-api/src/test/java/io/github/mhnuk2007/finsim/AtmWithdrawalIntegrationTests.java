@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -576,6 +577,85 @@ class AtmWithdrawalIntegrationTests {
         .thenReturn(Optional.empty());
     HttpResponse<String> resolved2 = postResolve(txId2);
     assertThat(JsonPath.<String>read(resolved2.body(), "$.state")).isEqualTo("COMPLETED");
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #582: a withdrawal that /resolve takes over while it runs returns 409 CONCURRENT_MODIFICATION and moves nothing twice")
+  void withdrawalChangedByAnotherRequestHasItsOwnErrorCode() throws Exception {
+    when(participantClient.applyLeg(eq("http://localhost:9001"), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("ack-582"));
+    when(participantClient.queryLegStatus(eq("http://localhost:9001"), any(), eq("DEBIT")))
+        .thenAnswer(
+            call ->
+                Optional.of(
+                    new LegResponsePayload(
+                        call.getArgument(1), "DEBIT", "COMPLETED", null, "ack-582", "SYNTHETIC")));
+    when(participantClient.queryAtmDispenseStatus(eq("http://localhost:9005"), any()))
+        .thenAnswer(call -> Optional.of(paidOut80Of200(call.getArgument(1))));
+    var resolved = new AtomicReference<Map<String, Object>>();
+    var txId = new AtomicReference<String>();
+    // The ATM has paid out $80 of $200, and its answer takes longer than a withdrawal may stay
+    // IN_PROGRESS: another client resolves it, which posts the one compensating credit.
+    when(participantClient.dispenseCash(eq("http://localhost:9005"), any(), any()))
+        .thenAnswer(
+            call -> {
+              String id =
+                  call.<ParticipantClient.AtmDispenseRequestPayload>getArgument(2).transactionId();
+              txId.set(id);
+              jdbc.update(
+                  "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
+                  id);
+              assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state"))
+                  .isEqualTo("COMPLETED");
+              resolved.set(financialEffects(id));
+              return AtmCallOutcome.completed(paidOut80Of200(id));
+            });
+
+    String key = randomKey();
+    HttpResponse<String> first = postWithdrawal(key, "atm-01", "200.00");
+    assertThat(first.statusCode()).isEqualTo(409);
+    assertThat(JsonPath.<String>read(first.body(), "$.code")).isEqualTo("CONCURRENT_MODIFICATION");
+
+    String id = txId.get();
+    assertThat(financialEffects(id)).isEqualTo(resolved.get());
+    verify(participantClient, times(1)).applyLeg(any(), eq(id + "-debit"), any());
+    verify(participantClient, times(1)).dispenseCash(any(), any(), any());
+    verify(participantClient, times(1))
+        .applyLeg(
+            any(),
+            eq("finsim:adjustment:" + id + ":reversal"),
+            argThat(p -> "120.00".equals(p.money().amount())));
+    verify(participantClient, times(2)).applyLeg(any(), any(), any());
+    clearInvocations(participantClient);
+
+    HttpResponse<String> withdrawal = getWithdrawal(id);
+    assertThat(withdrawal.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(withdrawal.body(), "$.hardwareState"))
+        .isEqualTo("PARTIALLY_DISPENSED");
+    assertThat(JsonPath.<String>read(withdrawal.body(), "$.dispensedAmount"))
+        .isEqualTo("80.00000000");
+
+    HttpResponse<String> replay = postWithdrawal(key, "atm-01", "200.00");
+    assertThat(replay.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(replay.body(), "$.transactionId")).isEqualTo(id);
+    assertThat(JsonPath.<String>read(replay.body(), "$.state")).isEqualTo("COMPLETED");
+    verifyNoInteractions(participantClient);
+    assertThat(financialEffects(id)).isEqualTo(resolved.get());
+  }
+
+  private static AtmDispenseResponsePayload paidOut80Of200(String txId) {
+    return new AtmDispenseResponsePayload(
+        "DISPENSE_STATUS_CONFIRMED",
+        "atm-01",
+        txId,
+        "USD",
+        "200.00",
+        "80.00",
+        "120.00",
+        "PARTIALLY_DISPENSED",
+        "ATM_HARDWARE_FAULT",
+        "SYNTHETIC");
   }
 
   @Test

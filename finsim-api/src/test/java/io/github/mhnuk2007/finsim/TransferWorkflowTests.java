@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
@@ -20,8 +22,10 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -1357,11 +1361,13 @@ class TransferWorkflowTests {
     }
     when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-debit")), any()))
         .thenReturn(PaymentCallOutcome.completed("deb-582"));
+    var txId = new AtomicReference<String>();
     // The credit takes longer than a transfer may stay IN_PROGRESS, and another client resolves it.
     when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-credit")), any()))
         .thenAnswer(
             call -> {
               String id = call.<ParticipantClient.LegRequestPayload>getArgument(2).transactionId();
+              txId.set(id);
               jdbc.update(
                   "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
                   id);
@@ -1374,9 +1380,39 @@ class TransferWorkflowTests {
     assertThat(first.statusCode()).isEqualTo(409);
     assertThat(JsonPath.<String>read(first.body(), "$.code")).isEqualTo("CONCURRENT_MODIFICATION");
 
+    String id = txId.get();
+    verify(participantClient, times(1)).applyLeg(any(), eq(id + "-debit"), any());
+    verify(participantClient, times(1)).applyLeg(any(), eq(id + "-credit"), any());
+    var before = financialEffects(id);
+    clearInvocations(participantClient);
+
     // What the message advises: the same request with the same key tells how the payment ended.
     HttpResponse<String> replay = postTransfer("sandbox", key, payload);
     assertThat(replay.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(replay.body(), "$.transactionId")).isEqualTo(id);
     assertThat(JsonPath.<String>read(replay.body(), "$.state")).isEqualTo("COMPLETED");
+    HttpResponse<String> changed =
+        postTransfer(
+            "sandbox",
+            key,
+            transferJson("bank-a", "ACC-1", "bank-b", "ACC-2", "100.01", "REF-582"));
+    assertThat(changed.statusCode()).isEqualTo(409);
+    assertThat(JsonPath.<String>read(changed.body(), "$.code")).isEqualTo("IDEMPOTENCY_CONFLICT");
+    verifyNoInteractions(participantClient);
+    assertThat(financialEffects(id)).isEqualTo(before);
+  }
+
+  private Map<String, Object> financialEffects(String txId) {
+    return jdbc.queryForMap(
+        """
+        SELECT (SELECT count(*) FROM transfers WHERE simulation_run_id = t.simulation_run_id) AS transfers,
+               (SELECT count(*) FROM journal_postings WHERE simulation_run_id = t.simulation_run_id) AS postings,
+               (SELECT settled_balance FROM accounts WHERE simulation_run_id = t.simulation_run_id
+                  AND institution_id = 'bank-a' AND account_reference = 'ACC-1' AND currency = 'USD') AS source,
+               (SELECT settled_balance FROM accounts WHERE simulation_run_id = t.simulation_run_id
+                  AND institution_id = 'bank-b' AND account_reference = 'ACC-2' AND currency = 'USD') AS destination
+          FROM transfers t WHERE t.id = ?
+        """,
+        txId);
   }
 }

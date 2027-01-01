@@ -76,8 +76,8 @@ The `Idempotency-Key` header is operation-specific; an ignored header does not m
 
 | Operation | `Idempotency-Key` | Retry guidance |
 |---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`, unless the original transfer is `UNKNOWN` or stale `IN_PROGRESS`, which return `409 RECONCILIATION_REQUIRED`; resolve the original transfer before retrying. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. After `409 CONCURRENT_MODIFICATION` the payment may have been made: repeat it only with the same key. |
-| `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal and reconcile an uncertain result. |
+| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`, unless the original transfer is `UNKNOWN` or stale `IN_PROGRESS`, which return `409 RECONCILIATION_REQUIRED`; resolve the original transfer before retrying. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. After `409 CONCURRENT_MODIFICATION` the payment may have been made: retry it only with the original key in the same run, and if the active run has changed, verify the original outcome first. |
+| `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal in the same run and reconcile an uncertain result. An `UNKNOWN` withdrawal returns `409 RECONCILIATION_REQUIRED`, and a changed payload returns `409 IDEMPOTENCY_CONFLICT`. After `409 CONCURRENT_MODIFICATION` cash may have been dispensed: retry only with the original key in the same run, and if the active run has changed, verify the original outcome first. |
 | Authorization authorize/capture/void routes | Required | Reuse the original key and authorization identity; reconcile uncertain captures before further capture or void actions. |
 | `POST /api/v1/faults` | Ignored; no replay key | Repeated requests create fault-rule decisions separately. Verify the active rule list or remove duplicates instead of assuming retry idempotency. |
 | Registry create/register/member mutations | Not required; natural keys or existing resource IDs provide identity | An identical create/member operation may return the existing resource or `200`/`204`; conflicting definitions return `409`/`400` according to the route. |
@@ -114,7 +114,7 @@ The catalogue also records route-specific status codes below. An `Idempotency-Ke
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/networks/{networkId}/atm/withdrawals` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Orchestrate an ATM withdrawal (`DEBIT` issuing bank, `CASH_DISPENSE` at ATM terminal, compensating `CREDIT` on unfulfilled amount; requires `Idempotency-Key`; `#33`/`#251`). |
+| `POST /api/v1/networks/{networkId}/atm/withdrawals` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Orchestrate an ATM withdrawal (`DEBIT` issuing bank, `CASH_DISPENSE` at ATM terminal, compensating `CREDIT` on unfulfilled amount; requires `Idempotency-Key`; `#33`/`#251`). `409` is `IDEMPOTENCY_CONFLICT` for a changed payload, `RECONCILIATION_REQUIRED` for a replay of an `UNKNOWN` withdrawal, and `CONCURRENT_MODIFICATION` for a withdrawal that another request changed while it ran. |
 | `GET /api/v1/atm/withdrawals/{transactionId}` | `[Implemented]` | `200`, `404` | Inspect requested/dispensed/unfulfilled amounts, hardware state, reconciliation flags, and adjustment transaction link. |
 | `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` | `[Implemented]` | `200`, `400`, `404`, `409` | Deliver idempotent physical `DISPENSE_STATUS_CONFIRMED` notification; conflicting outcome returns `409 ATM_CONFLICTING_OUTCOME` without duplicate compensation. |
 

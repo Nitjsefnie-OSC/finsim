@@ -298,8 +298,10 @@ paths:
         `409 IDEMPOTENCY_CONFLICT`, while a matching replay of a transfer that is `UNKNOWN`
         or stale `IN_PROGRESS` returns `409 RECONCILIATION_REQUIRED` until the transfer is
         resolved through `POST /api/v1/transfers/{transactionId}/resolve`. A payment that
-        another request changed while it ran returns `409 CONCURRENT_MODIFICATION`: it may
-        have been made, so repeat it only with the same key.
+        another request changed while it ran returns `409 CONCURRENT_MODIFICATION`, which
+        does not establish its outcome. Retrieve the original transfer where possible. Retry an
+        identical request only with the original key in the same simulation run: after a reset
+        or a restore the same key starts a new payment, so verify the original outcome first.
       parameters:
         - name: networkId
           in: path
@@ -337,8 +339,10 @@ paths:
             required first (`RECONCILIATION_REQUIRED`). Keep the original key
             and resolve the original transfer before retrying. Or another
             request, such as a resolve, changed the transfer while this one ran
-            (`CONCURRENT_MODIFICATION`): the payment may have been made, and the
-            same request with the same key tells its state.
+            (`CONCURRENT_MODIFICATION`): the payment may have been made. Retry the
+            identical request only with the original key in the same simulation run.
+            If the active run has changed, verify the original outcome before
+            submitting another payment.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -384,9 +388,13 @@ paths:
         "409":
           description: >-
             The Idempotency-Key was used with a different request body
-            (`IDEMPOTENCY_CONFLICT`), or another request changed the transfer while
-            this one ran (`CONCURRENT_MODIFICATION`): the withdrawal may have been
-            made, and the same request with the same key tells its state.
+            (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
+            withdrawal `UNKNOWN` and it must be resolved first
+            (`RECONCILIATION_REQUIRED`). Or another request, such as a resolve,
+            changed the withdrawal while this one ran (`CONCURRENT_MODIFICATION`):
+            cash may have been dispensed. Retry the identical request only with the
+            original key in the same simulation run. If the active run has changed,
+            verify the original outcome before submitting another withdrawal.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -440,7 +448,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Conflicting physical dispense outcome reported (ATM_CONFLICTING_OUTCOME).
+          description: >-
+            Conflicting physical dispense outcome reported (`ATM_CONFLICTING_OUTCOME`), or
+            another request changed the withdrawal while this one ran
+            (`CONCURRENT_MODIFICATION`): retrieve the withdrawal before sending the
+            confirmation again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -542,7 +554,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or a concurrent state modification occurred.
+          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or another request changed it while this one ran (`CONCURRENT_MODIFICATION`). Retrieve the transfer before calling `resolve` again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
