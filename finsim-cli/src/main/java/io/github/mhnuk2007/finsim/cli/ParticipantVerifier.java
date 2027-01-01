@@ -44,7 +44,12 @@ final class ParticipantVerifier {
     this.base = base.replaceAll("/+$", "");
     this.timeout = Duration.ofMillis(timeoutMs);
     this.verbose = verbose;
-    this.client = HttpClient.newBuilder().connectTimeout(timeout).build();
+    // HTTP/1.1 as FinSim itself: the default asks for HTTP/2, and uvicorn then drops the body.
+    this.client =
+        HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(timeout)
+            .build();
   }
 
   static boolean validUrl(String value) {
