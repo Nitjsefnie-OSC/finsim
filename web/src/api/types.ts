@@ -143,6 +143,8 @@ export interface CaptureAuthorizationRequest {
 export interface AuthorizationResponse {
   authorizationId: string;
   networkId: string;
+  /** The run the hold belongs to. Older servers omit it. */
+  simulationRunId?: string;
   from: AccountRefDto;
   to: AccountRefDto;
   currency: string;

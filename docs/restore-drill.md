@@ -24,7 +24,7 @@ These times are no measurement of your deployment. An Ampere or Micro instance b
 The API began a new run. Beside the state listed in the [deployment guide](deployment-oracle-cloud.md#state-after-a-restore), the drill tried these:
 
 - **A transfer that was `UNKNOWN`.** Its debit had been applied by the old `bank-a`. After the restore, Resolve asked the new `bank-a`, which had never seen it, so the transfer ended `REJECTED` ("Debit leg was not found at source institution"). For the old banks that is wrong.
-- **An authorization with USD 60 left on hold.** Reading, capturing and voiding it answer `404`. Its rows are still in the database.
+- **An authorization with USD 60 left on hold.** Reading, capturing and voiding it answered `404`. Its rows were still in the database. Since `V23` it can be [read](architecture/authorizations.md#virtual-time-and-simulation-runs), while capture and void still answer `404`.
 - **The key of a completed payment.** Sent again, it made a second payment in the new run.
 - **Fault rules.** The list was empty, although the backup had one.
 

@@ -159,7 +159,7 @@ Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/authorizations` | `[Implemented]` | `201`, `200`, `400`, `409`, `422`, `500` | Place a platform-managed hold (`reserved_balance` via `LedgerService.placeHold`, `settled_balance` untouched; `expiresAt` scheduled on `VirtualClock`; requires `Idempotency-Key`; `#204`/`#296`). |
-| `GET /api/v1/authorizations/{authorizationId}` | `[Implemented]` | `200`, `404` | Inspect hold state, authorized, captured, voided, and remaining amounts, expiry timestamp, and linked completed capture `transactionId`s in the active run. |
+| `GET /api/v1/authorizations/{authorizationId}` | `[Implemented]` | `200`, `400`, `404` | Inspect hold state, authorized, captured, voided, and remaining amounts, expiry timestamp, the `simulationRunId` it belongs to, and linked completed capture `transactionId`s. An authorization of an ended run stays readable; `?simulationRunId=` reads one run only (`400` if it is blank or longer than 64 characters). |
 | `POST /api/v1/authorizations/{authorizationId}/capture` | `[Implemented]` | `200`, `400`, `404`, `409`, `422`, `500` | Capture full or partial amount (over-capture rejected with `422`), emitting one `HOLD_CAPTURE` entry and linked `Transfer` (`409 RECONCILIATION_REQUIRED` while an `UNKNOWN` capture awaits `/resolve`; requires `Idempotency-Key`). |
 | `POST /api/v1/authorizations/{authorizationId}/void` | `[Implemented]` | `200`, `400`, `404`, `409`, `500` | Release remaining uncaptured hold (`VOIDED`), keeping earlier settled captures intact (requires `Idempotency-Key`). |
 
@@ -210,5 +210,5 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
-| Flyway migrations | Sequential after `V22__transfer_store_ids.sql` (`V23+`) | Colliding version numbers across PRs |
+| Flyway migrations | Sequential after `V23__authorization_id_index.sql` (`V24+`) | Colliding version numbers across PRs |
 | Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |

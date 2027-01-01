@@ -12,6 +12,7 @@ import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.CaptureRequest
 import io.github.mhnuk2007.finsim.authorization.internal.AuthorizationRepository;
 import io.github.mhnuk2007.finsim.authorization.internal.AuthorizationRepository.Capture;
 import io.github.mhnuk2007.finsim.authorization.internal.AuthorizationRepository.Event;
+import io.github.mhnuk2007.finsim.authorization.internal.AuthorizationRepository.RunAuthorization;
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.core.Authorization;
@@ -156,7 +157,17 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   public AuthorizationResponse get(String id) {
-    String runId = SimulationRunContext.resolveRunId(runContext);
+    String activeRunId = SimulationRunContext.resolveRunId(runContext);
+    return transactions.execute(
+        status -> {
+          RunAuthorization found =
+              repository.findInAnyRun(activeRunId, id).orElseThrow(() -> notFound(id));
+          return response(found.runId(), found.authorization(), null);
+        });
+  }
+
+  public AuthorizationResponse get(String id, String simulationRunId) {
+    String runId = identifier(simulationRunId, "simulationRunId").trim();
     return transactions.execute(
         status -> response(runId, requireAuthorization(runId, id, true), null));
   }
@@ -472,9 +483,7 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   private Authorization requireAuthorization(String runId, String id, boolean lock) {
-    return repository
-        .find(runId, id, lock)
-        .orElseThrow(() -> error(404, NOT_FOUND, "Authorization " + id + " was not found"));
+    return repository.find(runId, id, lock).orElseThrow(() -> notFound(id));
   }
 
   private void requireNoUnsettled(String runId, String id) {
@@ -539,6 +548,7 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
     return new AuthorizationResponse(
         auth.id(),
         auth.networkId(),
+        runId,
         dto(auth.from()),
         dto(auth.to()),
         auth.money().currency(),
@@ -634,6 +644,10 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
     } catch (JsonProcessingException ex) {
       throw new IllegalStateException("Cannot decode authorization response", ex);
     }
+  }
+
+  private static AuthorizationException notFound(String id) {
+    return error(404, NOT_FOUND, "Authorization " + id + " was not found");
   }
 
   private static AuthorizationException expired() {

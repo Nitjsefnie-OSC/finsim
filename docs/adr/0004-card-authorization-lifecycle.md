@@ -81,7 +81,7 @@ To honor **Locked Rule 1** (*FinSim never mutates an external institution's data
 | Method | Path | Behavior & Status Codes |
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/authorizations` | Requires `Idempotency-Key`. Places hold via `LedgerService` and schedules `VirtualClock` expiry. Returns `201 Created` (`200` on idempotent replay; `409 IDEMPOTENCY_CONFLICT` on body mismatch; `422` on insufficient funds / capability mismatch). |
-| `GET` | `/api/v1/authorizations/{authorizationId}` | Read-only view of authorization state, `authorizedAmount`, `capturedAmount`, `voidedAmount`, `remainingHold`, `expiresAt`, linked capture transfers, and `provenance: "SYNTHETIC"`. Returns `200` or `404 NOT_FOUND`. |
+| `GET` | `/api/v1/authorizations/{authorizationId}` | Read-only view of authorization state, `authorizedAmount`, `capturedAmount`, `voidedAmount`, `remainingHold`, `expiresAt`, linked capture transfers, `simulationRunId`, and `provenance: "SYNTHETIC"`. An authorization of an ended run stays readable as evidence, and `?simulationRunId=` selects the run when several have the ID ([#563](https://github.com/mhnuk2007/finsim/issues/563)). Returns `200`, `400 INVALID_REQUEST` for a blank or overlong `simulationRunId`, or `404 NOT_FOUND`. |
 | `POST` | `/api/v1/authorizations/{authorizationId}/capture` | Requires `Idempotency-Key`. Captures partial or full amount (`finalCapture` optional), releases `captureAmount (+ remainder)`, writes `HOLD_CAPTURE` entry + linked `Transfer`, returns `200` (`404`, `409`, or `422` on terminal/expired/over-capture). |
 | `POST` | `/api/v1/authorizations/{authorizationId}/void` | Requires `Idempotency-Key`. Releases `remainingHold` and transitions to `VOIDED`. Returns `200` (`404` or `409` when already terminal/expired). |
 

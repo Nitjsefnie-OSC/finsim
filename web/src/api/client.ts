@@ -538,11 +538,14 @@ export function createFinSimApi(
           });
     },
 
-    getAuthorization(authorizationId: string): Promise<AuthorizationResponse> {
+    /** Without a run: the active one first, then the newest that has the authorization. */
+    getAuthorization(authorizationId: string, simulationRunId?: string): Promise<AuthorizationResponse> {
+      const query =
+        simulationRunId === undefined ? "" : `?${new URLSearchParams({ simulationRunId })}`;
       return isDemo
-        ? wrapDemo(() => demoEngine.getAuthorization(authorizationId))
+        ? wrapDemo(() => demoEngine.getAuthorization(authorizationId, simulationRunId))
         : requestJson<AuthorizationResponse>(
-            `/api/v1/authorizations/${encodeURIComponent(authorizationId)}`,
+            `/api/v1/authorizations/${encodeURIComponent(authorizationId)}${query}`,
             authorizationShape,
           );
     },

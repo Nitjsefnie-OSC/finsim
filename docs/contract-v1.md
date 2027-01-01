@@ -61,7 +61,7 @@ The [registry](registry.md) accepts explicit inquiry declarations from V18 onwar
 | `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | Restore into a new run during the same JVM boot |
 | `POST /api/v1/simulations/reset` | Start a new baseline run without resetting external banks |
 | `POST /api/v1/authorizations` | Reserve funds in the platform ledger |
-| `GET /api/v1/authorizations/{authorizationId}` | Inspect the current hold and linked captures |
+| `GET /api/v1/authorizations/{authorizationId}` | Inspect a hold, also of an ended run, and linked captures |
 | `POST /api/v1/authorizations/{authorizationId}/capture` | Settle part or all of a hold |
 | `POST /api/v1/authorizations/{authorizationId}/void` | Release the remaining hold |
 

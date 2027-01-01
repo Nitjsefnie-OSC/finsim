@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -96,7 +97,7 @@ public class AuthorizationController {
   @GetMapping("/{authorizationId}")
   @Operation(
       operationId = "getAuthorization",
-      summary = "Read a card authorization in the active run")
+      summary = "Read a card authorization, also of an ended run")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
@@ -106,6 +107,13 @@ public class AuthorizationController {
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(implementation = AuthorizationResponse.class))),
     @ApiResponse(
+        responseCode = "400",
+        description = "Invalid simulationRunId",
+        content =
+            @Content(
+                mediaType = MediaType.APPLICATION_JSON_VALUE,
+                schema = @Schema(implementation = ErrorResponse.class))),
+    @ApiResponse(
         responseCode = "404",
         description = "Authorization not found",
         content =
@@ -113,8 +121,13 @@ public class AuthorizationController {
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(implementation = ErrorResponse.class)))
   })
-  public AuthorizationResponse get(@PathVariable String authorizationId) {
-    return service.get(authorizationId);
+  public AuthorizationResponse get(
+      @PathVariable String authorizationId,
+      @Parameter(description = "Read it in this run only") @RequestParam(required = false)
+          String simulationRunId) {
+    return simulationRunId == null
+        ? service.get(authorizationId)
+        : service.get(authorizationId, simulationRunId);
   }
 
   @PostMapping("/{authorizationId}/capture")

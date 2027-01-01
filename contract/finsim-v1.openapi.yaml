@@ -980,21 +980,38 @@ paths:
     get:
       tags: [Network API]
       operationId: getAuthorization
-      summary: Read a card authorization in the active run.
-      description: Returns the reserved amount, expiration and links to completed captures.
+      summary: Read a card authorization, also of an ended run.
+      description: |
+        Returns the reserved amount, expiration and links to completed captures.
+
+        An authorization of an ended run stays readable as it was when the run ended. Its
+        `simulationRunId` differs from `activeRunId` of `/api/v1/simulations/status` then: it holds
+        no money in the active run, and capture and void answer `404`. An authorization that a
+        snapshot restored has the same ID in several runs. Without `simulationRunId` the active run
+        comes first, then the newest. With it only that run is read.
       parameters:
         - name: authorizationId
           in: path
           required: true
           schema: { type: string }
+        - name: simulationRunId
+          in: query
+          required: false
+          description: Read the authorization as it is in this run, and its captures there.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
         "200":
           description: Authorization state and settled capture links.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Authorization" }
+        "400":
+          description: "`simulationRunId` is empty, blank or longer than 64 characters (`INVALID_REQUEST`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
-          description: Authorization was not found in this run.
+          description: No run, or not the requested one, has this authorization.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1865,6 +1882,10 @@ components:
       properties:
         authorizationId: { type: string }
         networkId: { type: string }
+        simulationRunId:
+          type: string
+          description: The simulation run the hold belongs to. Older servers omit it.
+          examples: [run-ef567890]
         from: { $ref: "#/components/schemas/AccountRef" }
         to: { $ref: "#/components/schemas/AccountRef" }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
