@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,8 +65,31 @@ class AtmServiceAndHttpTest {
     HttpResponse<String> caps = get("/finsim/v1/institution/capabilities");
     assertThat(caps.statusCode()).isEqualTo(200);
     assertThat(JsonPath.<String>read(caps.body(), "$.institutionType")).isEqualTo("ATM");
-    assertThat(JsonPath.<java.util.List<String>>read(caps.body(), "$.capabilities"))
+    assertThat(JsonPath.<List<String>>read(caps.body(), "$.capabilities"))
         .containsExactlyInAnyOrder("CASH_DISPENSE", "STATUS_QUERY");
+  }
+
+  @Test
+  void everyReplyNamesTheStoreAndAResetMakesANewOne() throws Exception {
+    String storeId =
+        get("/finsim/v1/institution/health").headers().firstValue("FinSim-Store-Id").orElse("");
+
+    assertThat(storeId).matches("[\\x21-\\x7E]{1,64}");
+    String dispenses = "/finsim/v1/atm/dispenses";
+    for (HttpResponse<String> response :
+        List.of(
+            post(dispenses, "atm-key-store", dispenseBody("tx-5630000000000001", "20.00")),
+            post(dispenses, "atm-key-store", "{ not json"),
+            get(dispenses + "/tx-5630000000000001"),
+            get(dispenses + "/tx-5630000000000002"),
+            get("/no-such-path"))) {
+      assertThat(response.headers().firstValue("FinSim-Store-Id")).contains(storeId);
+    }
+
+    post("/sample/cassettes/reset", null, "");
+    HttpResponse<String> lost = get(dispenses + "/tx-5630000000000001");
+    assertThat(lost.statusCode()).isEqualTo(404);
+    assertThat(lost.headers().firstValue("FinSim-Store-Id").orElse(storeId)).isNotEqualTo(storeId);
   }
 
   @Test
