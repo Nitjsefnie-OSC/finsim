@@ -24,7 +24,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class AtmService {
 
-  public record Outcome(int status, Object body) {}
+  /** An answer with the ID of the store that gave it, read under the same lock. */
+  public record Reply(String storeId, int status, Object body) {}
+
+  private record Outcome(int status, Object body) {}
 
   public record SampleFaultSpec(
       String mode, String partialAmount, Long delayMs, Integer pendingPolls) {}
@@ -58,7 +61,11 @@ public class AtmService {
   }
 
   /** Executes a physical dispense request idempotently per {@code Idempotency-Key}. */
-  public synchronized Outcome dispense(String idempotencyKey, AtmDispenseRequest request) {
+  public synchronized Reply dispense(String idempotencyKey, AtmDispenseRequest request) {
+    return reply(dispenseOnce(idempotencyKey, request));
+  }
+
+  private Outcome dispenseOnce(String idempotencyKey, AtmDispenseRequest request) {
     if (idempotencyKey == null || idempotencyKey.length() < 8 || idempotencyKey.length() > 128) {
       return error(
           400,
@@ -96,11 +103,12 @@ public class AtmService {
     return outcome;
   }
 
-  /** Returns authoritative physical dispense status or empty (404) if never received. */
-  public synchronized Optional<DispenseResult> status(String transactionId) {
+  /** Returns authoritative physical dispense status or a 404 if this store never received it. */
+  public synchronized Reply status(String transactionId) {
     DispenseRecord record = dispensesByTx.get(transactionId);
     if (record == null) {
-      return Optional.empty();
+      return reply(
+          error(404, "LEG_NOT_FOUND", "This ATM terminal has no record of that dispense command."));
     }
     DispenseResult result = currentResult(record);
     if (record.pendingPollsRemaining() > 0) {
@@ -108,7 +116,7 @@ public class AtmService {
           transactionId,
           new DispenseRecord(record.settledResult(), record.pendingPollsRemaining() - 1));
     }
-    return Optional.of(result);
+    return reply(new Outcome(200, result));
   }
 
   /** Sample helper: returns physical cassette inventory and total cash remaining. */
@@ -372,6 +380,10 @@ public class AtmService {
         status,
         reasonCode,
         "SYNTHETIC");
+  }
+
+  private Reply reply(Outcome outcome) {
+    return new Reply(storeId, outcome.status(), outcome.body());
   }
 
   private static Outcome error(int status, String code, String message) {

@@ -129,6 +129,7 @@ When `pendingAction` is `REVERSE_DEBIT`, resolution queries the **source** at `G
 
 - **For a bank:** create a random ID together with the store and keep it there. A restart on the same data keeps the ID, and instances that share the store send the same one. A store in memory gets a new ID on each start.
 - **After a restore:** a backup holds the ID of the store it was made from, but not the payments since then. Write a new random ID into the restored store before the bank answers its first request.
+- **If the store can change while the bank runs:** read the ID together with the answer, under one lock or in one transaction. A `404` from the new store under the old ID would count as proof.
 - **Before the debit,** FinSim saves the last ID it heard from each of the two banks with the transfer, and never changes it there. If it has heard nothing from a bank since the API started, it asks for the bank's health first. Without an answer it takes the ID saved with the bank's last payment.
 
 An ATM names the store of its dispense records in the same way. In this section "bank" includes the ATM, and "leg" includes its dispense.
