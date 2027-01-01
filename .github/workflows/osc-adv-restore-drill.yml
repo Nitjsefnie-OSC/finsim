@@ -12,6 +12,8 @@ permissions:
   contents: read
 env:
   B: http://localhost
+  # the runner can have port 443 in use, and the drill needs only 80
+  COMPOSE_FILE: docker-compose.prod.yml:drill-ports.yml
 jobs:
   old-host:
     runs-on: ubuntu-latest
@@ -21,10 +23,12 @@ jobs:
       with: { ref: '${{ inputs.target_ref }}' }
     - name: Start the old host
       run: |
+        set -o pipefail
+        printf 'services:\n  caddy:\n    ports: !override ["80:80"]\n' > drill-ports.yml; sudo ss -ltnp 'sport = :80 or sport = :443'
         echo "checked-out SHA: $(git rev-parse HEAD)"; hostname; cat /proc/sys/kernel/random/boot_id
         sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
           -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\|FINSIM_PLATFORM_ADMIN_ENABLED\)=.*/\1=true/' -e '/^FINSIM_REGISTRY_INTERNAL_HOSTS=/s/$/,bank-r/' .env.example > .env
-        docker compose -f docker-compose.prod.yml up -d --build --wait --quiet-pull 2>&1 | tail -20
+        docker compose up -d --build --wait --quiet-pull 2>&1 | tail -20
     - name: Make history
       run: |
         set -euo pipefail
@@ -48,7 +52,7 @@ jobs:
         echo "--- a payment as before V22: debited, its reply lost, no store ID saved"
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"bank-a","type":"TIMEOUT","stage":"DEBIT","behavior":"RESPONSE_LOST_AFTER_PROCESSING","times":1}'; echo
         pay legacy 10.00 | keep .transactionId > facts/legacy
-        docker compose -f docker-compose.prod.yml exec -T postgres sh -c "psql -v ON_ERROR_STOP=1 -U \$POSTGRES_USER \$POSTGRES_DB -c \"update transfers set source_store_id = null, destination_store_id = null where id = '$(<facts/legacy)'\"" | tee /dev/stderr | grep -x 'UPDATE 1'
+        docker compose exec -T postgres sh -c "psql -v ON_ERROR_STOP=1 -U \$POSTGRES_USER \$POSTGRES_DB -c \"update transfers set source_store_id = null, destination_store_id = null where id = '$(<facts/legacy)'\"" | tee /dev/stderr | grep -x 'UPDATE 1'
         cat > facts/stub.py <<'S'
         # A bank that keeps one store ID on both hosts. Here it rejects every credit, on the new host it would take one.
         import json, os
@@ -81,16 +85,16 @@ jobs:
         cat > facts/atm.sh <<'S'
         # stub REJECT: start bank-r beside the stack
         stub() { docker run -d --name bank-r --network "$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' finsim-api)" -v "$PWD/facts:/s:ro" -e "REJECT=$1" python:3-alpine python -u /s/stub.py; sleep 3; docker logs bank-r; }
-        credits() { docker compose -f docker-compose.prod.yml exec -T atm-01 wget -qO- http://bank-r:9009/credits; }
+        credits() { docker compose exec -T atm-01 wget -qO- http://bank-r:9009/credits; }
         fault() { curl -sS --fail-with-body -X POST "$B/api/v1/faults" -H 'Content-Type: application/json' -d "{\"target\":\"$1\",\"type\":\"TIMEOUT\",\"stage\":\"$2\",\"behavior\":\"$3\",\"times\":1}" >&2; echo >&2; }
         # withdraw NAME BANK: 200.00 asked, 80.00 comes out
         withdraw() {
-          docker compose -f docker-compose.prod.yml exec -T atm-01 wget -qO- --header 'Content-Type: application/json' --post-data '{"mode":"PARTIAL_JAM","partialAmount":"80.00"}' http://localhost:9005/sample/faults >&2; echo >&2
+          docker compose exec -T atm-01 wget -qO- --header 'Content-Type: application/json' --post-data '{"mode":"PARTIAL_JAM","partialAmount":"80.00"}' http://localhost:9005/sample/faults >&2; echo >&2
           curl -sS -X POST "$B/api/v1/networks/sandbox/atm/withdrawals" -H 'Content-Type: application/json' -H "Idempotency-Key: drill-$1" -d "{\"from\":{\"institutionId\":\"$2\",\"accountReference\":\"ACC-1\"},\"terminalId\":\"atm-01\",\"money\":{\"amount\":\"200.00\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}" | tee /dev/stderr | jq -r .transactionId; echo >&2
         }
         withdrawal() { curl -sS "$B/api/v1/atm/withdrawals/$1" | jq -r '[.state,.pendingAction,.needsManualReview,.dispensedAmount//"-",.unfulfilledAmount//"-"]|map(tostring|sub("(?<a>[.][0-9]{2})0+$";.a))|join(" ")'; }
-        balance() { docker compose -f docker-compose.prod.yml exec -T bank-a wget -qO- http://localhost:9001/sample/accounts | jq -r '."ACC-1"'; }
-        entries() { docker compose -f docker-compose.prod.yml exec -T postgres sh -c "psql -qtA -U \$POSTGRES_USER \$POSTGRES_DB -c \"select count(*), sum(p.amount) filter (where direction = 'DEBIT'), sum(p.amount) filter (where direction = 'CREDIT') from journal_entries e join journal_postings p on p.journal_entry_id = e.id where e.simulation_run_id = '$1'\""; }
+        balance() { docker compose exec -T bank-a wget -qO- http://localhost:9001/sample/accounts | jq -r '."ACC-1"'; }
+        entries() { docker compose exec -T postgres sh -c "psql -qtA -U \$POSTGRES_USER \$POSTGRES_DB -c \"select count(*), sum(p.amount) filter (where direction = 'DEBIT'), sum(p.amount) filter (where direction = 'CREDIT') from journal_entries e join journal_postings p on p.journal_entry_id = e.id where e.simulation_run_id = '$1'\""; }
         bad=0
         is() { if [[ $2 == "$3" ]]; then echo "OK $1: $2"; else echo "WRONG $1: $2, want $3"; bad=1; fi; }
         S
@@ -128,7 +132,7 @@ jobs:
         curl -sS "$B/api/v1/authorizations/$(<facts/hold)?simulationRunId=$(<facts/run2)"; echo
         S
         bash read.sh > facts/history.jsonl; cp read.sh facts/
-        for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
+        for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
         date -u +%FT%TZ > facts/history-read-at
     - name: Back up while payments go on
       run: |
@@ -139,7 +143,7 @@ jobs:
         time scripts/restore-drill.sh backup backup
         echo "payments before the backup $n0, after it $(wc -l < load.txt)"; wait $load; sort load.txt | uniq -c
         ls -l backup; cat backup/inventory.txt; cat backup/SHA256SUMS
-        docker compose -f docker-compose.prod.yml exec -T postgres ls -A /tmp
+        docker compose exec -T postgres ls -A /tmp
         scripts/restore-drill.sh backup backup && exit 1 || echo "an existing directory is refused"
         scripts/restore-drill.sh restore backup && exit 1 || echo "a database in use is refused"
     - uses: actions/upload-artifact@v4
@@ -160,6 +164,7 @@ jobs:
     - name: Restore
       run: |
         set -euo pipefail
+        printf 'services:\n  caddy:\n    ports: !override ["80:80"]\n' > drill-ports.yml; sudo ss -ltnp 'sport = :80 or sport = :443'
         hostname; cat /proc/sys/kernel/random/boot_id; docker volume ls; docker ps -a; nproc; free -h | head -2
         sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
           -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\|FINSIM_PLATFORM_ADMIN_ENABLED\)=.*/\1=true/' -e '/^FINSIM_REGISTRY_INTERNAL_HOSTS=/s/$/,bank-r/' .env.example > .env
@@ -181,7 +186,7 @@ jobs:
           FROM journal_postings WHERE journal_entry_id = entry;
         END $$
         S
-        got=$(docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER $POSTGRES_DB -f -' < seal.sql 2>&1) || true; echo "$got"
+        got=$(docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER $POSTGRES_DB -f -' < seal.sql 2>&1) || true; echo "$got"
         grep -q 'Cannot append posting to finalized journal entry .* (entry xid \([0-9]*\), current xid \1)' <<< "$got" && echo "OK refused, although the transaction has the number of the old entry"
     - name: Compare and use it
       run: |
@@ -190,7 +195,7 @@ jobs:
         bash facts/read.sh > now.jsonl; diff facts/history.jsonl now.jsonl && echo "SAME: history reads as before ($(wc -l < now.jsonl) answers)" || differs=1
         echo "--- status, clock, faults"; curl -sS "$B/api/v1/simulations/status"; echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
         echo "--- the snapshot of the old boot"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/simulations/snapshots/$(<facts/snapshot)/restore"
-        echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
+        echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
         . facts/atm.sh; bad=0; old=$(<facts/run2); stub 0
         resolve() { curl -sS -X POST "$B/api/v1/transfers/$1/resolve" > /dev/null; }
         last() { curl -sS "$B/api/v1/transfers/$1" | jq -c '.stageHistory[-1]|[.stage,.outcome,.details]'; }
@@ -229,7 +234,7 @@ jobs:
         want() { local w=$1 got; shift; got=$(curl -sS -w ' %{http_code}' "$@"); if grep -q -- "$w" <<< "$got"; then echo "OK $w"; else echo "WRONG, want $w: $got"; bad=1; fi; }
         old=$(<facts/run2); hold=$B/api/v1/authorizations/$(<facts/hold)
         pay=(-X POST "$B/api/v1/networks/sandbox/transfers" -H "$json" -H 'Idempotency-Key: drill-second-named' -d '{"from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"25.50","currency":"USD"},"reference":"drill named"}')
-        count() { docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -qtA -U $POSTGRES_USER $POSTGRES_DB -c "select count(*) from transfers"'; }
+        count() { docker compose exec -T postgres sh -c 'psql -qtA -U $POSTGRES_USER $POSTGRES_DB -c "select count(*) from transfers"'; }
         n=$(count)
         want 'SIMULATION_RUN_ENDED.* 409$' "${pay[@]}" -H "FinSim-Simulation-Run: $old"
         want 'RECOVERY.* 409$' "${pay[@]}" -H "FinSim-Simulation-Run: $old"
@@ -240,6 +245,6 @@ jobs:
         want '"UNKNOWN".* 200$' "$B/api/v1/transfers/$(<facts/unknown)"
         want 'needsManualReview":true.* 200$' "$B/api/v1/transfers/$(<facts/unknown)"
         [[ -n $n && $n = "$(count)" ]] && echo "OK no transfer was stored ($n)" || { echo "WRONG, transfers: $n and $(count)"; bad=1; }
-        docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
-        docker compose -f docker-compose.prod.yml logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
+        docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
+        docker compose logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
         exit $((bad + ${differs:-0}))
