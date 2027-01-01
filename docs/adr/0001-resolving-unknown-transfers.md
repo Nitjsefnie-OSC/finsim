@@ -109,4 +109,4 @@ The idempotency key covers a leg that `resolve` sent too, but not one that it fo
 - Scenario tests for each row of the decision table, using fault rules to force timeouts at each leg.
 - Property-based test: random sequences of timeouts, duplicate deliveries, and repeated `resolve` calls always satisfy conservation and idempotency.
 - Test that a reversal is applied exactly once, even when its first attempt times out.
-- `finsim verify` check: duplicate key returns the original result; unknown leg returns `404`.
+- `finsim verify` check: duplicate key returns the original result; unknown leg returns `404`; a participant that names its store does so with one valid ID on every reply.

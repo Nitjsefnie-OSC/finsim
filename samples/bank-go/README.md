@@ -65,6 +65,8 @@ go test -race ./...   # optional: also checks the concurrency tests for data rac
 - **Idempotency.** `Idempotency-Key` (8 to 128 characters) is required (`400 MISSING_IDEMPOTENCY_KEY`). First use returns
   `201`; the same key with an identical body returns `200` with the original result; a different body returns
   `409 IDEMPOTENCY_CONFLICT`. Replayed rejections return the same `422`.
+- **Store ID.** Every reply has the header `FinSim-Store-Id`. The ledger lives in memory, so each start makes a new ID,
+  and FinSim does not take a `404` from a new ledger as proof that an earlier payment never arrived.
 - **Rejections** are `422` with a reason code: `AC01` unknown account, `AC04` closed account, `AM02` non-positive
   amount, `AM03` unsupported currency, `AM04` insufficient funds, `DUPL` duplicate leg or reversal, `MS03`
   mismatched reversal. Rejected legs are visible through the status endpoint as `REJECTED`.

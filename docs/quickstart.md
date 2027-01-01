@@ -301,6 +301,8 @@ FinSim includes a conformance test engine that checks participant banks against 
 finsim verify --url http://localhost:9001
 ```
 
+If the bank sends a [store ID](contract-v1.md#store-id), the engine also checks that it is valid and the same on every reply.
+
 ---
 
 ## 4. Transfer Execution & Fault Injection

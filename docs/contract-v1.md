@@ -149,7 +149,7 @@ Some limits remain:
 - Transfers from before `V22`, and those of a bank that sent its first ID later, have no saved ID.
 - The same ID shows that the store is the same. It does not show that a delayed original request cannot arrive after the lookup. The stable idempotency keys cover that case: the bank applies the leg once.
 
-The Java sample bank sends the header. The ATM flow does not use it yet, neither for the dispense nor for its payment legs.
+All four sample banks send the header, each with a new ID on every start. `finsim verify` fails a participant that sends an invalid ID, changes it between two replies or leaves it out of some, and passes one that never sends an ID. The ATM flow does not use it yet, neither for the dispense nor for its payment legs.
 
 ## Versioning
 
