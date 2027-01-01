@@ -140,10 +140,11 @@ During `resolve`, a leg that the bank reports counts in any store. What `404 LEG
 |---|---|---|
 | an ID | the same ID | The leg was never received |
 | an ID | another ID, none or an invalid one | Manual review |
-| none | none, and the bank has never sent one | The leg was never received, as for every bank without store IDs |
+| none | none, and the bank has never sent one, in the run of the payment | The leg was never received, as for every bank without store IDs |
+| none | none, and the run of the payment has ended | Manual review: the bank may have been replaced together with the API, and has no ID that would show it |
 | none | an ID, or none although the bank has sent one before | Manual review: nobody knows whether this store got the debit |
 
-A header that is sent twice, or that holds a comma, is invalid. In a manual review the transfer stays `UNKNOWN` with `needsManualReview: true` and its pending action, FinSim sends nothing, and the trace names both stores. If the original store comes back, `resolve` can finish the transfer. For a replaced ATM, the [confirmation](adr/0002-atm-participant-and-partial-dispense.md#7-replaced-stores) of what it physically paid out does so too.
+A header that is sent twice, or that holds a comma, is invalid. In a manual review the transfer stays `UNKNOWN` with `needsManualReview: true` and its pending action, FinSim sends nothing, and the trace gives the reason. If the original store comes back, `resolve` can finish the transfer. For a replaced ATM, the [confirmation](adr/0002-atm-participant-and-partial-dispense.md#7-replaced-stores) of what it physically paid out does so too.
 
 Some limits remain:
 

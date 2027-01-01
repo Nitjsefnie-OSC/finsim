@@ -42,6 +42,11 @@ public class TransferPersistenceHelper {
     this(transferRepository, stageRepository, null, null);
   }
 
+  /** Whether the transfer being resolved belongs to a run that has ended. */
+  boolean inEndedRun() {
+    return runContext != null && runContext.inEndedRun();
+  }
+
   /** Returns the store ID that the last payment with this institution was saved with, if any. */
   public String lastStoreId(String institutionId) {
     return transferRepository.findLastStoreId(institutionId).orElse(null);

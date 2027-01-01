@@ -329,12 +329,18 @@ public class ParticipantClient {
     }
   }
 
-  /** A leg or dispense is missing from another store than the one in use before the debit. */
+  /** A leg or dispense is missing from a store that is not known to be the one before the debit. */
   static final class ReplacedStoreException extends RestClientException {
     ReplacedStoreException(String expected, String actual) {
       super(
           "The participant's store was %s before the debit and is %s now, so a missing leg does not prove that it was never received"
               .formatted(describe(expected), describe(actual)));
+    }
+
+    /** The participant has never sent an ID, and the run of the payment has ended. */
+    ReplacedStoreException() {
+      super(
+          "The participant has never sent a store ID and the simulation run of this payment has ended, so a missing leg does not prove that it was never received");
     }
 
     private static String describe(String storeId) {

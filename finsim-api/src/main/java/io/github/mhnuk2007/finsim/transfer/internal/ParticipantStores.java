@@ -10,7 +10,8 @@ import java.util.Optional;
 
 /**
  * Status queries in which a missing leg or dispense counts as never received only in the store from
- * before the debit. Another store makes them fail with {@link ReplacedStoreException}.
+ * before the debit. Another store makes them fail with {@link ReplacedStoreException}, and so does
+ * a participant without store IDs once the run of the payment has ended.
  */
 final class ParticipantStores {
 
@@ -51,6 +52,10 @@ final class ParticipantStores {
       String storeIdNow = storeId(institution);
       if (storeIdNow != null) {
         throw new ReplacedStoreException(null, storeIdNow);
+      }
+      // The participant may have been replaced with the API, and has no ID that would show it.
+      if (persistenceHelper.inEndedRun()) {
+        throw new ReplacedStoreException();
       }
     }
     return reply;

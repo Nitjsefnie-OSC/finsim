@@ -28,6 +28,7 @@ import io.github.mhnuk2007.finsim.registry.RegistryException;
 import io.github.mhnuk2007.finsim.sim.ScheduledEventHandle;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
+import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SimulationRunEndedException;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.AuthorizationCaptureResolution;
 import io.github.mhnuk2007.finsim.transfer.AuthorizationCaptureTransfers;
@@ -195,7 +196,7 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
       CaptureStart start =
           transactions.execute(
               status -> {
-                Authorization auth = requireAuthorization(runId, id, true);
+                Authorization auth = requireInActiveRun(runId, id);
                 Event existing = event(runId, id, key, fingerprint);
                 if (existing != null) {
                   if (existing.response() != null) {
@@ -250,7 +251,7 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
       AuthorizationResponse result =
           transactions.execute(
               status -> {
-                Authorization auth = requireAuthorization(runId, id, true);
+                Authorization auth = requireInActiveRun(runId, id);
                 Event existing = event(runId, id, key, fingerprint);
                 if (existing != null) {
                   return readResponse(existing.response());
@@ -500,6 +501,16 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
 
   private Authorization requireAuthorization(String runId, String id, boolean lock) {
     return repository.find(runId, id, lock).orElseThrow(() -> notFound(id));
+  }
+
+  /** As above, locked, and a hold that only an ended run has is refused as such. */
+  private Authorization requireInActiveRun(String activeRunId, String id) {
+    RunAuthorization found =
+        repository.findInAnyRun(activeRunId, id).orElseThrow(() -> notFound(id));
+    if (!found.runId().equals(activeRunId)) {
+      throw new SimulationRunEndedException(found.runId(), activeRunId);
+    }
+    return found.authorization();
   }
 
   private void requireNoUnsettled(String runId, String id) {
