@@ -99,6 +99,7 @@ class AuthorizationLifecycleIntegrationTests {
     assertThat(created.statusCode()).isEqualTo(201);
     String id = JsonPath.read(created.body(), "$.authorizationId");
     assertThat(created.headers().firstValue("Location")).contains(AUTHORIZATIONS + "/" + id);
+    assertThat(JsonPath.<String>read(created.body(), "$.simulationRunId")).isEqualTo(runId());
     var capture =
         post(
             AUTHORIZATIONS + "/" + id + "/capture",
@@ -282,7 +283,38 @@ class AuthorizationLifecycleIntegrationTests {
   }
 
   @Test
-  void snapshotReplayRestoresOneExpiryAndLeavesBothRunsAuditable() {
+  void authorizationOfAnEndedRunStaysReadableAndClosed() throws Exception {
+    String id = authorize("PT2H");
+    String captureId =
+        authorizations
+            .capture(id, "capture-001", new CaptureRequest("140", false))
+            .captureTransferId();
+    String endedRun = runId();
+
+    // What a restart and a replacement host with the restored database have in common.
+    lifecycle.initializeOnStartup();
+
+    assertThat(runId()).isNotEqualTo(endedRun);
+    var answer = get(AUTHORIZATIONS + "/" + id);
+    assertThat(answer.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(answer.body(), "$.simulationRunId")).isEqualTo(endedRun);
+    assertThat(JsonPath.<String>read(answer.body(), "$.state")).isEqualTo("PARTIALLY_CAPTURED");
+    assertThat(JsonPath.<String>read(answer.body(), "$.capturedAmount")).isEqualTo("140.00000000");
+    assertThat(JsonPath.<String>read(answer.body(), "$.remainingHold")).isEqualTo("60.00000000");
+    assertThat(JsonPath.<List<String>>read(answer.body(), "$.captureTransferIds"))
+        .containsExactly(captureId);
+
+    assertThat(post(AUTHORIZATIONS + "/" + id + "/capture", "capture-002", "{}").statusCode())
+        .isEqualTo(404);
+    assertThat(post(AUTHORIZATIONS + "/" + id + "/void", "void-00001", "").statusCode())
+        .isEqualTo(404);
+    assertThat(get(AUTHORIZATIONS + "/" + id).body()).isEqualTo(answer.body());
+    assertThat(balance().reservedBalance()).isZero();
+    assertThat(get(AUTHORIZATIONS + "/unknown").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void snapshotReplayRestoresOneExpiryAndLeavesBothRunsAuditable() throws Exception {
     String id = authorize("PT2H");
     AuthorizationResponse partiallyCaptured =
         authorizations.capture(id, "capture-001", new CaptureRequest("60", false));
@@ -293,7 +325,7 @@ class AuthorizationLifecycleIntegrationTests {
         .isEqualTo(AuthorizationState.VOIDED);
     assertThat(balance().reservedBalance()).isZero();
     lifecycle.resetToBaseline();
-    assertThatThrownBy(() -> authorizations.get(id)).isInstanceOf(AuthorizationException.class);
+    assertThat(get(AUTHORIZATIONS + "/" + id).body()).contains(originalRun, "VOIDED");
 
     for (int replay = 0; replay < 2; replay++) {
       lifecycle.restoreSnapshot(snapshotId);
@@ -313,6 +345,9 @@ class AuthorizationLifecycleIntegrationTests {
               ex -> assertThat(ex.code()).isEqualTo("AUTHORIZATION_EXPIRED"));
     }
     assertHoldCapture(originalRun, partiallyCaptured.captureTransferId());
+    String lastRun = runId();
+    lifecycle.resetToBaseline();
+    assertThat(get(AUTHORIZATIONS + "/" + id).body()).contains(lastRun, "EXPIRED");
   }
 
   @Test
@@ -465,6 +500,12 @@ class AuthorizationLifecycleIntegrationTests {
     assertThat(balance().reservedBalance()).isZero();
     assertHoldCapture(runId(), tx.get());
     verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
+  }
+
+  private HttpResponse<String> get(String path) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build(),
+        HttpResponse.BodyHandlers.ofString());
   }
 
   private HttpResponse<String> post(String path, String key, String body) throws Exception {
