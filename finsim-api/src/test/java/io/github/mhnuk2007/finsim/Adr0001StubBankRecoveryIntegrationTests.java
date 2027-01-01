@@ -10,6 +10,7 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.LedgerAuditReport;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
+import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
 import java.io.IOException;
@@ -55,6 +56,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
 
   @Autowired FaultService faultService;
   @Autowired LedgerService ledgerService;
+  @Autowired SimulationLifecycleService lifecycle;
   @Autowired SimulationRunContext runContext;
   @Autowired TransferRepository transferRepository;
 
@@ -578,6 +580,81 @@ class Adr0001StubBankRecoveryIntegrationTests {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "CREDIT", "REVERSAL"})
+  void withoutStoreIdsAMissingLegOfAnEndedRunDecidesNothing(String leg) throws Exception {
+    StubBank target = leg.equals("CREDIT") ? bankB : bankA;
+    addFault(target == bankA ? bankAId : bankBId, "TIMEOUT", leg, LOST_REPLY, 1);
+    String id = startUnknownTransfer(leg.equals("REVERSAL") ? "ACC-CLOSED" : "ACC-2");
+
+    // A restored database, and a new bank that has no store ID either.
+    lifecycle.initializeOnStartup();
+    Runnable bringBackTheOldStore =
+        target.replaceStore(null, Map.of("ACC-1", BigDecimal.TEN, "ACC-2", BigDecimal.TEN));
+    String pendingAction =
+        switch (leg) {
+          case "DEBIT" -> "NONE";
+          case "CREDIT" -> "RETRY_CREDIT";
+          default -> "REVERSE_DEBIT";
+        };
+    assertManualReviewOfAnEndedRun(id, pendingAction);
+    assertThat(target.postKeys).isEmpty();
+
+    // A leg that is found counts, as before.
+    bringBackTheOldStore.run();
+    if (leg.equals("DEBIT")) {
+      // The debit is proven now. The credit is missing too, and nobody knows that it was never
+      // sent.
+      assertManualReviewOfAnEndedRun(id, "NONE");
+      assertThat(bankB.postKeys).isEmpty();
+      return;
+    }
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+    assertThat(result.path("state").asText())
+        .isEqualTo(leg.equals("REVERSAL") ? "REJECTED" : "COMPLETED");
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "ATM_DISPENSE", "COMPENSATE_UNFULFILLED"})
+  void withoutStoreIdsAMissingLegOfAnEndedRunDecidesNoWithdrawal(String stage) throws Exception {
+    StubBank target = stage.equals("ATM_DISPENSE") ? atm : bankA;
+    atm.cash = new BigDecimal("80.00");
+    addFault(target == atm ? atmId : bankAId, "TIMEOUT", stage, LOST_REPLY, 1);
+    String id = startUnknownWithdrawal(bankAId);
+
+    lifecycle.initializeOnStartup();
+    Runnable bringBackTheOldStore =
+        target.replaceStore(null, Map.of("ACC-1", new BigDecimal("1000.00")));
+    String pendingAction =
+        switch (stage) {
+          case "DEBIT" -> "NONE";
+          case "ATM_DISPENSE" -> "QUERY_DISPENSE";
+          default -> stage;
+        };
+    assertManualReviewOfAnEndedRun(id, pendingAction);
+    assertThat(target.postKeys).isEmpty();
+
+    bringBackTheOldStore.run();
+    if (stage.equals("COMPENSATE_UNFULFILLED")) {
+      assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
+    }
+  }
+
+  @Test
+  void withASavedStoreIdAMissingLegOfAnEndedRunIsResolvedAsBefore() throws Exception {
+    bankA.storeId = "store-a-1";
+    bankB.storeId = "store-b-1";
+    addFault(bankAId, "TIMEOUT", "DEBIT", "BEFORE_PROCESSING", 1);
+    String id = startUnknownTransfer("ACC-2");
+
+    lifecycle.initializeOnStartup();
+
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+    assertThat(result.path("state").asText()).isEqualTo("REJECTED");
+    assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+  }
+
+  @ParameterizedTest
   @CsvSource(
       value = {
         "DEBIT, store-2",
@@ -777,6 +854,20 @@ class Adr0001StubBankRecoveryIntegrationTests {
           .contains(before + " before the debit")
           .contains(now + " now");
       assertThat(getTrace(id)).contains(before + " before the debit");
+    }
+  }
+
+  /** Resolves twice: FinSim decides nothing, and says why. */
+  private void assertManualReviewOfAnEndedRun(String id, String pendingAction) throws Exception {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      JsonNode result = MAPPER.readTree(postResolve(id).body());
+      assertThat(result.path("state").asText()).isEqualTo("UNKNOWN");
+      assertThat(result.path("needsManualReview").asBoolean()).isTrue();
+      assertThat(result.path("pendingAction").asText()).isEqualTo(pendingAction);
+      JsonNode history = result.path("stageHistory");
+      assertThat(history.get(history.size() - 1).path("details").asText())
+          .contains("never sent a store ID")
+          .contains("run of this payment has ended");
     }
   }
 
