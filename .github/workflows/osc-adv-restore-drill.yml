@@ -23,7 +23,7 @@ jobs:
       run: |
         echo "checked-out SHA: $(git rev-parse HEAD)"; hostname; cat /proc/sys/kernel/random/boot_id
         sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
-          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\)=.*/\1=true/' .env.example > .env
+          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\|FINSIM_PLATFORM_ADMIN_ENABLED\)=.*/\1=true/' -e '/^FINSIM_REGISTRY_INTERNAL_HOSTS=/s/$/,bank-r/' .env.example > .env
         docker compose -f docker-compose.prod.yml up -d --build --wait --quiet-pull 2>&1 | tail -20
     - name: Make history
       run: |
@@ -45,12 +45,87 @@ jobs:
         pay unknown 40.00 | keep .transactionId > facts/unknown
         curl -sS -X POST "$B/api/v1/authorizations" -H "$json" -H 'Idempotency-Key: drill-hold' -d '{"networkId":"sandbox","from":{"institutionId":"bank-a","accountReference":"ACC-1"},"to":{"institutionId":"bank-b","accountReference":"ACC-2"},"money":{"amount":"100.00","currency":"USD"}}' | keep .authorizationId > facts/hold
         curl -sS -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-capture' -d '{"amount":"40.00","finalCapture":false}'; echo
+        echo "--- a payment as before V22: debited, its reply lost, no store ID saved"
+        curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"bank-a","type":"TIMEOUT","stage":"DEBIT","behavior":"RESPONSE_LOST_AFTER_PROCESSING","times":1}'; echo
+        pay legacy 10.00 | keep .transactionId > facts/legacy
+        docker compose -f docker-compose.prod.yml exec -T postgres sh -c "psql -v ON_ERROR_STOP=1 -U \$POSTGRES_USER \$POSTGRES_DB -c \"update transfers set source_store_id = null, destination_store_id = null where id = '$(<facts/legacy)'\"" | tee /dev/stderr | grep -x 'UPDATE 1'
+        cat > facts/stub.py <<'S'
+        # A bank that keeps one store ID on both hosts. Here it rejects every credit, on the new host it would take one.
+        import json, os
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        legs, credits = {}, []
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def send(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                for k, v in {'Content-Type': 'application/json', 'Content-Length': len(data), 'FinSim-Store-Id': 'drill-bank-r-store'}.items(): self.send_header(k, str(v))
+                self.end_headers(); self.wfile.write(data)
+            def do_GET(self):
+                if self.path == '/credits': return self.send(200, credits)
+                if self.path.endswith('/health'): return self.send(200, {'status': 'UP', 'contractVersions': ['finsim/v1']})
+                leg = legs.get(self.path.split('?')[0].rsplit('/', 1)[1])
+                self.send(200, leg) if leg else self.send(404, {'code': 'LEG_NOT_FOUND', 'message': 'not here'})
+            def do_POST(self):
+                r = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                leg = {'transactionId': r['transactionId'], 'direction': r['direction'], 'status': 'COMPLETED', 'participantReference': 'r-' + r['transactionId'][:40], 'provenance': 'SYNTHETIC'}
+                if r['direction'] == 'CREDIT':
+                    credits.append([r['transactionId'], r['money']['amount']])
+                    if os.environ['REJECT'] == '1':
+                        legs[r['transactionId']] = {**leg, 'status': 'REJECTED', 'reasonCode': 'ROUTING_ERROR'}
+                        return self.send(422, {'code': 'ROUTING_ERROR', 'message': 'this bank cannot route the credit'})
+                legs[r['transactionId']] = leg
+                self.send(201, leg)
+        ThreadingHTTPServer(('', 9009), H).serve_forever()
+        S
+        cat > facts/atm.sh <<'S'
+        # stub REJECT: start bank-r beside the stack
+        stub() { docker run -d --name bank-r --network "$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' finsim-api)" -v "$PWD/facts:/s:ro" -e "REJECT=$1" python:3-alpine python -u /s/stub.py; sleep 3; docker logs bank-r; }
+        credits() { docker compose -f docker-compose.prod.yml exec -T atm-01 wget -qO- http://bank-r:9009/credits; }
+        fault() { curl -sS --fail-with-body -X POST "$B/api/v1/faults" -H 'Content-Type: application/json' -d "{\"target\":\"$1\",\"type\":\"TIMEOUT\",\"stage\":\"$2\",\"behavior\":\"$3\",\"times\":1}" >&2; echo >&2; }
+        # withdraw NAME BANK: 200.00 asked, 80.00 comes out
+        withdraw() {
+          docker compose -f docker-compose.prod.yml exec -T atm-01 wget -qO- --header 'Content-Type: application/json' --post-data '{"mode":"PARTIAL_JAM","partialAmount":"80.00"}' http://localhost:9005/sample/faults >&2; echo >&2
+          curl -sS -X POST "$B/api/v1/networks/sandbox/atm/withdrawals" -H 'Content-Type: application/json' -H "Idempotency-Key: drill-$1" -d "{\"from\":{\"institutionId\":\"$2\",\"accountReference\":\"ACC-1\"},\"terminalId\":\"atm-01\",\"money\":{\"amount\":\"200.00\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}" | tee /dev/stderr | jq -r .transactionId; echo >&2
+        }
+        withdrawal() { curl -sS "$B/api/v1/atm/withdrawals/$1" | jq -r '[.state,.pendingAction,.needsManualReview,.dispensedAmount//"-",.unfulfilledAmount//"-"]|map(tostring|sub("(?<a>[.][0-9]{2})0+$";.a))|join(" ")'; }
+        balance() { docker compose -f docker-compose.prod.yml exec -T bank-a wget -qO- http://localhost:9001/sample/accounts | jq -r '."ACC-1"'; }
+        entries() { docker compose -f docker-compose.prod.yml exec -T postgres sh -c "psql -qtA -U \$POSTGRES_USER \$POSTGRES_DB -c \"select count(*), sum(p.amount) filter (where direction = 'DEBIT'), sum(p.amount) filter (where direction = 'CREDIT') from journal_entries e join journal_postings p on p.journal_entry_id = e.id where e.simulation_run_id = '$1'\""; }
+        bad=0
+        is() { if [[ $2 == "$3" ]]; then echo "OK $1: $2"; else echo "WRONG $1: $2, want $3"; bad=1; fi; }
+        S
+        . facts/atm.sh
+        echo "--- withdrawals of 200.00 with 80.00 paid out; bank-q is bank-a without STATUS_QUERY, bank-r rejects credits"
+        stub 1
+        for b in 'bank-q http://bank-a:9001 []' 'bank-r http://bank-r:9009 ["STATUS_QUERY"]' 'bank-s http://bank-r:9009 []'; do read -r id url more <<< "$b"
+          curl -sS --fail-with-body -X POST "$B/api/v1/institutions" -H "$json" -d "$(jq -nc --arg i "$id" --arg u "$url" --argjson m "$more" '{id:$i,name:$i,type:"BANK",baseUrl:$u,capabilities:(["ACCOUNT_DEBIT","ACCOUNT_CREDIT"]+$m)}')"; echo
+          curl -sS --fail-with-body -X POST "$B/api/v1/networks/sandbox/members" -H "$json" -d "{\"institutionId\":\"$id\"}"; echo
+        done
+        was=$(balance)
+        for b in a q; do
+          fault atm-01 ATM_DISPENSE RESPONSE_LOST_AFTER_PROCESSING; withdraw "cash-$b" "bank-$b" > "facts/cash-$b"
+          is "cash-$b, reply of the ATM lost" "$(withdrawal "$(<facts/cash-$b)" | cut -d' ' -f1-3)" 'UNKNOWN QUERY_DISPENSE false'
+          fault "bank-$b" COMPENSATE_UNFULFILLED RESPONSE_LOST_AFTER_PROCESSING; withdraw "paid-$b" "bank-$b" > "facts/paid-$b"
+          is "paid-$b, reply to the applied credit lost" "$(withdrawal "$(<facts/paid-$b)")" 'UNKNOWN COMPENSATE_UNFULFILLED false 80.00 120.00'
+        done
+        is 'bank-a ACC-1: 4 debits, 2 credits' "$(balance)" "$(awk -v s="$was" 'BEGIN { printf "%.2f", s - 800 + 240 }')"
+        for b in r s; do
+          withdraw "rejected-$b" "bank-$b" > "facts/rejected-$b"
+          is "rejected-$b, credit rejected" "$(withdrawal "$(<facts/rejected-$b)")" 'UNKNOWN COMPENSATE_UNFULFILLED true 80.00 120.00'
+          curl -sS "$B/api/v1/transfers/$(<facts/rejected-$b)" | jq -c '.stageHistory[-1]'
+          fault "bank-$b" COMPENSATE_UNFULFILLED BEFORE_PROCESSING; withdraw "unsent-$b" "bank-$b" > "facts/unsent-$b"
+          is "unsent-$b, credit never arrived" "$(withdrawal "$(<facts/unsent-$b)")" 'UNKNOWN COMPENSATE_UNFULFILLED false 80.00 120.00'
+        done
+        is 'credits that reached bank-r' "$(credits | jq length)" 2
+        [[ $bad == 0 ]]
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"atm-01","type":"DELAY","delayMs":5}'; echo
         echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
         cat > read.sh <<'S'
         # what the API answers about history
-        for t in first second unknown; do curl -sS "$B/api/v1/transfers/$(<facts/$t)"; echo; curl -sS "$B/api/v1/transfers/$(<facts/$t)/trace"; echo; done
+        for t in first second unknown legacy cash-a cash-q paid-a paid-q rejected-r rejected-s unsent-r unsent-s; do curl -sS "$B/api/v1/transfers/$(<facts/$t)"; echo; curl -sS "$B/api/v1/transfers/$(<facts/$t)/trace"; echo; done
         curl -sS "$B/api/v1/transfers?simulationRunId=$(<facts/run1)&limit=100"; echo
+        for t in cash-a cash-q paid-a paid-q rejected-r rejected-s unsent-r unsent-s; do curl -sS "$B/api/v1/atm/withdrawals/$(<facts/$t)"; echo; done
+        curl -sS "$B/api/v1/authorizations/$(<facts/hold)?simulationRunId=$(<facts/run2)"; echo
         S
         bash read.sh > facts/history.jsonl; cp read.sh facts/
         for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
@@ -87,20 +162,61 @@ jobs:
         set -euo pipefail
         hostname; cat /proc/sys/kernel/random/boot_id; docker volume ls; docker ps -a; nproc; free -h | head -2
         sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" -e 's/^DOMAIN_NAME=.*/DOMAIN_NAME=:80/' \
-          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\)=.*/\1=true/' .env.example > .env
+          -e 's/^\(FINSIM_SIMULATION_CONTROL_ENABLED\|FINSIM_PLATFORM_FAULT_INJECTION_ENABLED\|FINSIM_PLATFORM_ADMIN_ENABLED\)=.*/\1=true/' -e '/^FINSIM_REGISTRY_INTERNAL_HOSTS=/s/$/,bank-r/' .env.example > .env
         cp -r backup damaged; printf x | dd of=damaged/finsim.dump bs=1 seek=2000 conv=notrunc status=none
         scripts/restore-drill.sh restore damaged && exit 1 || echo "a damaged backup is refused"
         docker volume ls
         date -u; scripts/restore-drill.sh restore backup > restore.txt 2> restore.err || { cat restore.txt; tail -60 restore.err; exit 1; }
         grep -v '^#' restore.err | tail -5; cat restore.txt
+    - name: No posting can join a restored journal entry
+      run: |
+        cat > seal.sql <<'S'
+        DO $$ DECLARE target bigint; entry text; BEGIN
+          SELECT created_xid::text::bigint, id INTO target, entry FROM journal_entries
+          WHERE created_xid::text::bigint > pg_current_xact_id()::text::bigint + 20 ORDER BY 1 LIMIT 1;
+          IF target IS NULL THEN RAISE EXCEPTION 'no entry above the counter'; END IF;
+          WHILE pg_current_xact_id()::text::bigint < target LOOP COMMIT; END LOOP;
+          INSERT INTO journal_postings (id, simulation_run_id, journal_entry_id, account_id, direction, amount, currency, sequence_num)
+          SELECT left(id, 40) || '-late-' || sequence_num, simulation_run_id, journal_entry_id, account_id, direction, amount, currency, sequence_num + 100
+          FROM journal_postings WHERE journal_entry_id = entry;
+        END $$
+        S
+        got=$(docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER $POSTGRES_DB -f -' < seal.sql 2>&1) || true; echo "$got"
+        grep -q 'Cannot append posting to finalized journal entry .* (entry xid \([0-9]*\), current xid \1)' <<< "$got" && echo "OK refused, although the transaction has the number of the old entry"
     - name: Compare and use it
       run: |
         set -uo pipefail
         json='Content-Type: application/json'; bad=0
-        bash facts/read.sh > now.jsonl; diff facts/history.jsonl now.jsonl && echo "SAME: history reads as before ($(wc -l < now.jsonl) answers)" || bad=1
+        bash facts/read.sh > now.jsonl; diff facts/history.jsonl now.jsonl && echo "SAME: history reads as before ($(wc -l < now.jsonl) answers)" || differs=1
         echo "--- status, clock, faults"; curl -sS "$B/api/v1/simulations/status"; echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
         echo "--- the snapshot of the old boot"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/simulations/snapshots/$(<facts/snapshot)/restore"
         echo "--- banks"; for b in bank-a:9001 bank-b:9002; do echo "$b $(docker compose -f docker-compose.prod.yml exec -T ${b%:*} wget -qO- http://localhost:${b#*:}/sample/accounts)"; done
+        . facts/atm.sh; bad=0; old=$(<facts/run2); stub 0
+        resolve() { curl -sS -X POST "$B/api/v1/transfers/$1/resolve" > /dev/null; }
+        last() { curl -sS "$B/api/v1/transfers/$1" | jq -c '.stageHistory[-1]|[.stage,.outcome,.details]'; }
+        start=$(balance); book=$(entries "$old"); echo "bank-a ACC-1 $start; entries and sums of the old run $book"
+        echo "--- resolve, twice each: bank-a, bank-b and atm-01 are new, bank-r is the same store"
+        for i in 1 2; do
+          for t in legacy unknown; do id=$(<facts/$t); resolve "$id"; is "$t, resolve $i" "$(curl -sS "$B/api/v1/transfers/$id" | jq -r '[.state,.needsManualReview]|map(tostring)|join(" ")')" 'UNKNOWN true'; last "$id"; done
+          for t in cash-a cash-q; do id=$(<facts/$t); resolve "$id"; is "$t, resolve $i" "$(withdrawal "$id" | cut -d' ' -f1-3)" 'UNKNOWN QUERY_DISPENSE true'; last "$id"; done
+          for t in paid-a paid-q rejected-r rejected-s; do id=$(<facts/$t); resolve "$id"; is "$t, resolve $i" "$(withdrawal "$id")" 'UNKNOWN COMPENSATE_UNFULFILLED true 80.00 120.00'; last "$id"; done
+        done
+        is 'bank-a paid nothing out' "$(balance)" "$start"; is 'credits sent to bank-r' "$(credits)" '[]'; is 'the old run has the same journal' "$(entries "$old")" "$book"
+        echo "--- the cash counted by hand is confirmed"
+        for t in cash-a cash-q; do id=$(<facts/$t)
+          curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/atm/withdrawals/$id/confirmations" -H "$json" -d "{\"eventType\":\"DISPENSE_STATUS_CONFIRMED\",\"terminalId\":\"atm-01\",\"transactionId\":\"$id\",\"currency\":\"USD\",\"requestedAmount\":\"200.00\",\"dispensedAmount\":\"80.00\",\"unfulfilledAmount\":\"120.00\",\"status\":\"PARTIALLY_DISPENSED\",\"reasonCode\":\"ATM_HARDWARE_FAULT\",\"provenance\":\"SYNTHETIC\"}"
+          for i in 0 1 2; do [[ $i == 0 ]] || resolve "$id"; is "$t confirmed, then $i resolves" "$(withdrawal "$id")" 'UNKNOWN COMPENSATE_UNFULFILLED true 80.00 120.00'; done; last "$id"
+        done
+        is 'bank-a paid nothing out' "$(balance)" "$start"; echo "entries and sums of the old run $(entries "$old")"
+        echo "--- a credit that never arrived goes out once, since the bank has the same store"
+        for t in unsent-r unsent-s; do id=$(<facts/$t); for i in 1 2; do resolve "$id"; is "$t, resolve $i" "$(withdrawal "$id")" 'COMPLETED NONE false 80.00 120.00'; done; done
+        is 'credits sent to bank-r' "$(credits | jq -c 'map(.[1]|tonumber)')" '[120,120]'; echo "entries and sums of the old run $(entries "$old")"
+        echo "--- the same losses in the active run are settled"
+        for b in a q; do
+          fault atm-01 ATM_DISPENSE RESPONSE_LOST_AFTER_PROCESSING; id=$(withdraw "now-cash-$b" "bank-$b"); resolve "$id"; is "now-cash-$b" "$(withdrawal "$id")" 'COMPLETED NONE false 80.00 120.00'
+          fault "bank-$b" COMPENSATE_UNFULFILLED RESPONSE_LOST_AFTER_PROCESSING; id=$(withdraw "now-paid-$b" "bank-$b"); resolve "$id"; is "now-paid-$b" "$(withdrawal "$id")" 'COMPLETED NONE false 80.00 120.00'
+        done
+        is 'bank-a ACC-1 is down by the cash paid out' "$(balance)" "$(awk -v s="$start" 'BEGIN { printf "%.2f", s - 320 }')"
         echo "--- resolve the UNKNOWN transfer"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/transfers/$(<facts/unknown)/resolve"
         curl -sS "$B/api/v1/transfers/$(<facts/unknown)/trace"; echo
         echo "--- the old hold"; curl -sS -w ' %{http_code}\n' "$B/api/v1/authorizations/$(<facts/hold)"; curl -sS -w ' %{http_code}\n' -X POST "$B/api/v1/authorizations/$(<facts/hold)/capture" -H "$json" -H 'Idempotency-Key: drill-later' -d '{"amount":"10.00","finalCapture":false}'
@@ -117,6 +233,7 @@ jobs:
         n=$(count)
         want 'SIMULATION_RUN_ENDED.* 409$' "${pay[@]}" -H "FinSim-Simulation-Run: $old"
         want 'RECOVERY.* 409$' "${pay[@]}" -H "FinSim-Simulation-Run: $old"
+        want 'SIMULATION_RUN_ENDED.* 409$' -X POST "$B/api/v1/networks/sandbox/atm/withdrawals" -H "$json" -H 'Idempotency-Key: drill-cash-a' -H "FinSim-Simulation-Run: $old" -d '{"from":{"institutionId":"bank-a","accountReference":"ACC-1"},"terminalId":"atm-01","money":{"amount":"200.00","currency":"USD"},"reference":"drill cash-a"}'
         want 'SIMULATION_RUN_ENDED.* 409$' -X POST "$hold/capture" -H "$json" -H 'Idempotency-Key: drill-late-capture' -d '{"amount":"10.00","finalCapture":false}'
         want 'SIMULATION_RUN_ENDED.* 409$' -X POST "$hold/void" -H 'Idempotency-Key: drill-late-void'
         want '"remainingHold".* 200$' "$hold?simulationRunId=$old"
@@ -125,4 +242,4 @@ jobs:
         [[ -n $n && $n = "$(count)" ]] && echo "OK no transfer was stored ($n)" || { echo "WRONG, transfers: $n and $(count)"; bad=1; }
         docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
         docker compose -f docker-compose.prod.yml logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
-        exit $bad
+        exit $((bad + ${differs:-0}))
