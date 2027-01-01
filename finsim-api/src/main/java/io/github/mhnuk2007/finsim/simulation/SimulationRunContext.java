@@ -74,12 +74,11 @@ public class SimulationRunContext {
           "%s must have 1 to %d characters".formatted(EXPECTED_RUN_HEADER, MAX_RUN_ID_LENGTH));
     }
     String expected = expectedRunId.trim();
-    WorkPermit permit = acquireWorkPermit();
-    if (!expected.equals(permit.simulationRunId())) {
-      permit.close();
-      throw new SimulationRunEndedException(expected, permit.simulationRunId());
+    String active = coordinator.status().activeRunId();
+    if (!expected.equals(active)) {
+      throw new SimulationRunEndedException(expected, active);
     }
-    return permit;
+    return acquireWorkPermit();
   }
 
   /**
