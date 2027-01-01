@@ -33,6 +33,7 @@ For each `resolve` call, FinSim queries the status of each leg with `GET /finsim
 | `COMPLETED` | not found (`404`) | The credit never arrived. Re-send the same `CREDIT` once with the **same** `Idempotency-Key`. | Re-evaluate from the response: `COMPLETED`, `REJECTED` (see next row), or still `UNKNOWN` |
 | `COMPLETED` | `REJECTED` | Destination definitively refused. Reverse the debit (see below). | `REJECTED` with the destination's reason code, emitted by `DESTINATION`, after the reversal completes |
 | `COMPLETED` | `ACCEPTED` (not yet `COMPLETED`) | Destination is still processing. | stays `UNKNOWN` |
+| any leg not found (`404`), and the store is not proven to be the one from before the debit (see [below](#replaced-stores)) | | The store that could tell may be gone. Nothing is sent. | stays `UNKNOWN` with its `pendingAction`, flagged `needsManualReview` |
 | any leg query times out or errors | | Cannot decide. | stays `UNKNOWN`; `resolve` can be called again |
 
 ### The reversal
@@ -41,6 +42,17 @@ For each `resolve` call, FinSim queries the status of each leg with `GET /finsim
 - The original debit is never edited or deleted. The reversal is a separate, traceable transaction. (When the ledger arrives in M2, this becomes an `Adjustment` of type `REVERSAL`.)
 - Until the reversal reports `COMPLETED`, the transfer stays `UNKNOWN` with `pendingAction: REVERSE_DEBIT`. If the reversal call times out, `resolve` can be called again; the stable key makes re-sending safe.
 - If the reversal is itself `REJECTED` by the source, the transfer stays `UNKNOWN` and is flagged `needsManualReview`. FinSim does not silently accept an inconsistent state. A manual-resolution path is out of scope for M1.
+
+### Replaced stores
+
+A bank that lost its store answers `404` for a leg that it had applied. Taken as "never received", that answer turned a debited transfer `REJECTED`, and sent a credit or a reversal a second time ([#563](https://github.com/mhnuk2007/finsim/issues/563)). A participant can therefore name its store in the response header `FinSim-Store-Id`. FinSim saves the ID of both banks before the debit and never changes it afterwards.
+
+- A missing leg counts as never received only if the reply carries the saved ID. Another ID, none, or an invalid one leads to a manual review.
+- Without a saved ID, a missing leg counts as never received only if the bank has never sent an ID. This covers banks without store IDs. Once a bank has sent one, a later reply without it does not bring the old rule back, also after a restart of the API, and transfers from before its first ID need a manual review.
+- A leg that is found counts in any store, since it is the bank's own record. The trace shows the ID of each reply.
+- FinSim asks a bank for its ID only when it has heard nothing from it since the API started, outside any database transaction. A late reply of an earlier store does not replace the ID from a later call.
+
+A matching ID proves that the store is the same, not that a delayed original request can no longer arrive ([discussion 397](https://github.com/mhnuk2007/finsim/discussions/397)). Stable keys and the bank's idempotency cover that case, as before. The ATM flow of [ADR 0002](0002-atm-participant-and-partial-dispense.md) does not use store IDs yet. [Store ID](../contract-v1.md#store-id) lists the other limits.
 
 ### Properties that always hold
 
@@ -70,6 +82,7 @@ The idempotency key covers a leg that `resolve` sent too, but not one that it fo
 
 - `PaymentLegRequest` gains an optional field `reversalOf` (transaction id being reversed). Institutions may use it for display or reconciliation; it does not change idempotency rules.
 - `Transfer` gains `pendingAction` (`NONE`, `RETRY_CREDIT`, `REVERSE_DEBIT`) and `needsManualReview` (boolean), populated while the state is `UNKNOWN`.
+- Participant replies gain the optional header `FinSim-Store-Id`. See [Store ID](../contract-v1.md#store-id).
 - `FINSIM_TIMEOUT` is added as a FinSim-specific reason code (not an ISO 20022 code), documented as such.
 - A request that lost its transfer to another one, such as a `resolve`, ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment.
 - Participants **must** honor idempotency: the same key with the same body returns the original result. `finsim verify` checks this.

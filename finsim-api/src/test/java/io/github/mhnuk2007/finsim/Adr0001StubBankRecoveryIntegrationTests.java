@@ -11,6 +11,7 @@ import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.LedgerAuditReport;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -53,6 +54,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
   @Autowired FaultService faultService;
   @Autowired LedgerService ledgerService;
   @Autowired SimulationRunContext runContext;
+  @Autowired TransferRepository transferRepository;
 
   private final HttpClient http = HttpClient.newHttpClient();
   private final List<String> orderedStatusCalls = Collections.synchronizedList(new ArrayList<>());
@@ -547,6 +549,10 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertManualReview(before, "NONE", "store-a-1", "without a usable ID");
     assertManualReview(after, "NONE", "store-a-1", "without a usable ID");
     assertThat(bankB.postKeys).isEmpty();
+    // What a restarted API falls back to.
+    assertThat(transferRepository.findLastStoreId(bankAId)).contains("store-a-1");
+    assertThat(transferRepository.findLastStoreId(bankBId)).contains("store-b-1");
+    assertThat(transferRepository.findLastStoreId("no-such-bank")).isEmpty();
   }
 
   @Test

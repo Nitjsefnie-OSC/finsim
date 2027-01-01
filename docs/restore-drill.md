@@ -38,7 +38,15 @@ A data-only restore into a migrated database needs the triggers off, as it did b
 
 ## Before resuming payments
 
-The drill verified database contents and journal balances, and `V19` (merged in [#570](https://github.com/mhnuk2007/finsim/pull/570)) seals restored historical entries against fresh-cluster transaction-ID collisions. The replacement sample banks still start with fresh memory. Check the active run and reconcile outstanding payments and holds against the original participant records before resolving or replaying requests. If those records are missing, keep the outcome unresolved. An absence reported by a replacement bank cannot establish what the original bank applied.
+The drill verified database contents and journal balances, and `V19` (merged in [#570](https://github.com/mhnuk2007/finsim/pull/570)) seals restored historical entries against fresh-cluster transaction-ID collisions. The replacement sample banks still start with fresh memory. Since `V22`, a payment to a bank that sends a [store ID](contract-v1.md#store-id), as the Java sample does, stays `UNKNOWN` for a manual review when the replacement does not know it. The other samples and the ATM flow do not have that protection. A payment from before `V22` has no saved ID: it needs a manual review if its bank sends one now, and is resolved by the bank's answer alone if not. Check the active run and reconcile outstanding payments and holds against the original participant records before resolving or replaying requests. If those records are missing, keep the outcome unresolved. An absence reported by a replacement bank cannot establish what the original bank applied.
+
+If a bank of your own keeps its store in a database, restoring that backup also restores the store ID in it, next to a payment history that can be older than the last payment. Before the restored bank answers its first request:
+
+1. Keep the bank stopped while its database is restored.
+2. Replace the stored ID with a new random one, also when you believe that no payment is missing.
+3. Start the bank, and check that `GET /finsim/v1/institution/health` sends the new `FinSim-Store-Id`.
+
+Skip the second step only for a plain restart on the same, complete data.
 
 [Recovery continuity follow-up #563](https://github.com/mhnuk2007/finsim/issues/563) tracks the remaining continuity gaps across replacement hosts.
 

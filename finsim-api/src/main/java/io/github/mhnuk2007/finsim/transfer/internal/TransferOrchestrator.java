@@ -240,6 +240,10 @@ public class TransferOrchestrator {
           ex.getMessage());
     }
 
+    // Ask for the stores before the transfer exists, so that its age does not include the answer.
+    String sourceStoreId = storeId(fromInst);
+    String destinationStoreId = storeId(toInst);
+
     // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
     Instant now = clock.instant();
     Transfer transfer =
@@ -250,6 +254,7 @@ public class TransferOrchestrator {
     }
     transfer.accept("accepted", clock.instant());
     transfer.startProcessing("debit_source", clock.instant());
+    transfer.recordStoreIds(sourceStoreId, destinationStoreId);
 
     // 2b. Save it together with the check against active holds, before the external debit.
     if (ledgerService != null && !settlesAuthorizationHold) {
@@ -507,7 +512,9 @@ public class TransferOrchestrator {
     Instant debitCallAt = clock.instant();
     Optional<ParticipantClient.LegResponsePayload> debitLegOpt;
     try {
-      debitLegOpt = queryLegStatus(transfer, fromInst, transfer.getId(), "DEBIT");
+      debitLegOpt =
+          queryLegStatus(
+              transfer, fromInst, transfer.getId(), "DEBIT", transfer.getSourceStoreId());
       if (traceRecorder != null) {
         traceRecorder.recordOutboundCall(
             transfer.getId(),
@@ -530,6 +537,7 @@ public class TransferOrchestrator {
             debitCallAt);
       }
       // Row 7: Query timed out or errored -> stays UNKNOWN
+      flagReplacedStore(transfer, ex);
       transfer.recordStage(
           "query_debit",
           StageOutcome.UNKNOWN,
@@ -592,7 +600,9 @@ public class TransferOrchestrator {
     Instant creditCallAt = clock.instant();
     Optional<ParticipantClient.LegResponsePayload> creditLegOpt;
     try {
-      creditLegOpt = queryLegStatus(transfer, toInst, transfer.getId(), "CREDIT");
+      creditLegOpt =
+          queryLegStatus(
+              transfer, toInst, transfer.getId(), "CREDIT", transfer.getDestinationStoreId());
       if (traceRecorder != null) {
         traceRecorder.recordOutboundCall(
             transfer.getId(),
@@ -615,6 +625,7 @@ public class TransferOrchestrator {
             creditCallAt);
       }
       // Row 7: Credit query timed out or errored -> stays UNKNOWN
+      flagReplacedStore(transfer, ex);
       transfer.recordStage(
           "query_credit",
           StageOutcome.UNKNOWN,
@@ -749,7 +760,8 @@ public class TransferOrchestrator {
     Instant revCallAt = clock.instant();
     Optional<ParticipantClient.LegResponsePayload> revLegOpt;
     try {
-      revLegOpt = queryLegStatus(transfer, fromInst, revTxId, "CREDIT");
+      revLegOpt =
+          queryLegStatus(transfer, fromInst, revTxId, "CREDIT", transfer.getSourceStoreId());
       if (traceRecorder != null) {
         traceRecorder.recordOutboundCall(
             transfer.getId(),
@@ -771,6 +783,7 @@ public class TransferOrchestrator {
             System.currentTimeMillis() - revStart,
             revCallAt);
       }
+      flagReplacedStore(transfer, ex);
       transfer.recordStage(
           "query_reversal",
           StageOutcome.UNKNOWN,
@@ -895,13 +908,42 @@ public class TransferOrchestrator {
   }
 
   private Optional<ParticipantClient.LegResponsePayload> queryLegStatus(
-      Transfer transfer, Institution institution, String transactionId, String direction) {
+      Transfer transfer,
+      Institution institution,
+      String transactionId,
+      String direction,
+      String storeId) {
     if (transfer.settlesAuthorizationHold()
         && !institution.capabilities().contains(Capability.STATUS_QUERY)) {
       throw new RegistryExceptions.CapabilityNotSupported(
           institution.id(), Capability.STATUS_QUERY);
     }
-    return participantClient.queryLegStatus(institution.baseUrl(), transactionId, direction);
+    if (storeId != null) {
+      return participantClient.queryLegStatus(
+          institution.baseUrl(), transactionId, direction, storeId);
+    }
+    Optional<ParticipantClient.LegResponsePayload> leg =
+        participantClient.queryLegStatus(institution.baseUrl(), transactionId, direction);
+    if (leg.isEmpty()) {
+      // Nobody knows whether the store that has an ID now is the one that got the debit.
+      String storeIdNow = storeId(institution);
+      if (storeIdNow != null) {
+        throw new ParticipantClient.ReplacedStoreException(null, storeIdNow);
+      }
+    }
+    return leg;
+  }
+
+  private String storeId(Institution institution) {
+    return participantClient.storeId(
+        institution.baseUrl(), () -> persistenceHelper.lastStoreId(institution.id()));
+  }
+
+  /** Only a person can tell what a store that is gone had applied. */
+  private void flagReplacedStore(Transfer transfer, Exception failure) {
+    if (failure instanceof ParticipantClient.ReplacedStoreException) {
+      transfer.updateResolutionStatus(transfer.getPendingAction(), true, clock.instant());
+    }
   }
 
   private static String normalizeRejectionReason(String rejectionReason) {

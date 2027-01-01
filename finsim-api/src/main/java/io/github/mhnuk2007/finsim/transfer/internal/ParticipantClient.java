@@ -17,12 +17,20 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -34,6 +42,15 @@ import org.springframework.web.client.RestClientResponseException;
 @Component
 public class ParticipantClient {
 
+  /** Names the store behind a reply, so that a store that lost its payments is noticed. */
+  static final String STORE_ID_HEADER = "FinSim-Store-Id";
+
+  private static final Logger log = LoggerFactory.getLogger(ParticipantClient.class);
+  // No comma: a proxy can join two headers into one.
+  private static final Pattern STORE_ID = Pattern.compile("[!-+\\--~]{1,64}");
+
+  private final Map<String, HeardStoreId> storeIds = new ConcurrentHashMap<>();
+  private final AtomicLong calls = new AtomicLong();
   private final RestClient restClient;
   private final boolean allowPrivateAddresses;
   private final Set<String> internalHosts;
@@ -79,7 +96,11 @@ public class ParticipantClient {
         };
     factory.setConnectTimeout(connectTimeout);
     factory.setReadTimeout(readTimeout);
-    this.restClient = RestClient.builder().requestFactory(factory).build();
+    this.restClient =
+        RestClient.builder()
+            .requestFactory(factory)
+            .requestInterceptor(this::rememberStoreId)
+            .build();
     this.allowPrivateAddresses = allowPrivateAddresses;
     this.internalHosts = IpAddressSupport.normalizeHosts(internalHosts);
   }
@@ -94,7 +115,7 @@ public class ParticipantClient {
 
   ParticipantClient(
       RestClient restClient, boolean allowPrivateAddresses, Collection<String> internalHosts) {
-    this.restClient = restClient;
+    this.restClient = restClient.mutate().requestInterceptor(this::rememberStoreId).build();
     this.allowPrivateAddresses = allowPrivateAddresses;
     this.internalHosts = IpAddressSupport.normalizeHosts(internalHosts);
   }
@@ -105,8 +126,25 @@ public class ParticipantClient {
     TIMED_OUT
   }
 
+  /** The ID of a participant's store, or {@code null} for none, and the call that returned it. */
+  private record HeardStoreId(String id, long call) {}
+
   public record PaymentCallOutcome(
-      CallStatus status, String reasonCode, String participantReference, String errorMessage) {
+      CallStatus status,
+      String reasonCode,
+      String participantReference,
+      String errorMessage,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String storeId) {
+
+    public PaymentCallOutcome(
+        CallStatus status, String reasonCode, String participantReference, String errorMessage) {
+      this(status, reasonCode, participantReference, errorMessage, null);
+    }
+
+    private PaymentCallOutcome from(HttpHeaders headers) {
+      return new PaymentCallOutcome(
+          status, reasonCode, participantReference, errorMessage, storeIdIn(headers));
+    }
 
     public static PaymentCallOutcome completed(String participantReference) {
       return new PaymentCallOutcome(CallStatus.COMPLETED, null, participantReference, null);
@@ -138,8 +176,32 @@ public class ParticipantClient {
       String status,
       String reasonCode,
       String participantReference,
-      String provenance)
-      implements PaymentLegEvidence {}
+      String provenance,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String storeId)
+      implements PaymentLegEvidence {
+
+    public LegResponsePayload(
+        String transactionId,
+        String direction,
+        String status,
+        String reasonCode,
+        String participantReference,
+        String provenance) {
+      this(transactionId, direction, status, reasonCode, participantReference, provenance, null);
+    }
+
+    /** The store ID comes from the header only, never from the body. */
+    private LegResponsePayload from(HttpHeaders headers) {
+      return new LegResponsePayload(
+          transactionId,
+          direction,
+          status,
+          reasonCode,
+          participantReference,
+          provenance,
+          storeIdIn(headers));
+    }
+  }
 
   public record ParticipantErrorPayload(String code, String message) {}
 
@@ -212,7 +274,7 @@ public class ParticipantClient {
     String url = normalizeUrl(baseUrl) + "/finsim/v1/payments";
     try {
       validateTargetSafety(url);
-      LegResponsePayload response =
+      ResponseEntity<LegResponsePayload> reply =
           restClient
               .post()
               .uri(url)
@@ -221,18 +283,21 @@ public class ParticipantClient {
               .body(request)
               .retrieve()
               .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
-              .body(LegResponsePayload.class);
+              .toEntity(LegResponsePayload.class);
 
+      LegResponsePayload response = reply.getBody();
       validateLeg(response, request.transactionId(), request.direction());
-      return switch (response.status()) {
-        case "COMPLETED" -> PaymentCallOutcome.completed(response.participantReference());
-        case "REJECTED" ->
-            PaymentCallOutcome.rejected(
-                response.reasonCode(), "Participant returned REJECTED status");
-        default ->
-            PaymentCallOutcome.timedOut(
-                "Participant returned asynchronous status: " + response.status());
-      };
+      PaymentCallOutcome outcome =
+          switch (response.status()) {
+            case "COMPLETED" -> PaymentCallOutcome.completed(response.participantReference());
+            case "REJECTED" ->
+                PaymentCallOutcome.rejected(
+                    response.reasonCode(), "Participant returned REJECTED status");
+            default ->
+                PaymentCallOutcome.timedOut(
+                    "Participant returned asynchronous status: " + response.status());
+          };
+      return outcome.from(reply.getHeaders());
     } catch (SecurityException ex) {
       return PaymentCallOutcome.rejected("ROUTING_ERROR", ex.getMessage());
     } catch (ResourceAccessException ex) {
@@ -246,7 +311,8 @@ public class ParticipantClient {
           return PaymentCallOutcome.timedOut(
               "Invalid participant error body for HTTP " + statusCode);
         }
-        return PaymentCallOutcome.rejected(error.code(), error.message());
+        return PaymentCallOutcome.rejected(error.code(), error.message())
+            .from(ex.getResponseHeaders());
       }
       // Includes rejected 3xx redirects: an uncertain outcome, never a confirmed one.
       return PaymentCallOutcome.timedOut(
@@ -263,6 +329,72 @@ public class ParticipantClient {
     }
   }
 
+  /** A leg is missing from another store than the one in use before the debit. */
+  static final class ReplacedStoreException extends RestClientException {
+    ReplacedStoreException(String expected, String actual) {
+      super(
+          "The participant's store was %s before the debit and is %s now, so a missing leg does not prove that it was never received"
+              .formatted(describe(expected), describe(actual)));
+    }
+
+    private static String describe(String storeId) {
+      return storeId != null ? storeId : "without a usable ID";
+    }
+  }
+
+  /**
+   * Returns the last store ID of a participant, or {@code null} when it has never sent one. Asks
+   * the participant, and then {@code lastSaved}, only when nothing was heard since the start. A
+   * participant that stops sending its ID keeps the last one, so it is not taken for one without.
+   */
+  public String storeId(String baseUrl, Supplier<String> lastSaved) {
+    String participant = normalizeUrl(baseUrl);
+    if (!storeIds.containsKey(participant)) {
+      try {
+        String url = participant + "/finsim/v1/institution/health";
+        validateTargetSafety(url);
+        restClient
+            .get()
+            .uri(url)
+            .retrieve()
+            .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+            .toBodilessEntity();
+      } catch (RuntimeException ex) {
+        log.debug("No store ID from {}: {}", participant, ex.getMessage());
+      }
+      // Do not ask an unreachable participant again before every payment.
+      if (!storeIds.containsKey(participant)) {
+        storeIds.putIfAbsent(participant, new HeardStoreId(lastSaved.get(), 0));
+      }
+    }
+    return storeIds.get(participant).id();
+  }
+
+  private ClientHttpResponse rememberStoreId(
+      HttpRequest request, byte[] body, ClientHttpRequestExecution execution) throws IOException {
+    long call = calls.incrementAndGet();
+    ClientHttpResponse response = execution.execute(request, body);
+    String storeId = storeIdIn(response.getHeaders());
+    if (storeId != null) {
+      // A slow reply of an earlier store does not replace the ID from a later call.
+      storeIds.merge(
+          request.getURI().toString().replaceFirst("/finsim/v1/.*", ""),
+          new HeardStoreId(storeId, call),
+          (last, heard) -> heard.call() > last.call() ? heard : last);
+    }
+    return response;
+  }
+
+  /** Returns the only store ID in the headers, or {@code null} if it is missing or not valid. */
+  private static String storeIdIn(HttpHeaders headers) {
+    List<String> storeIds = headers != null ? headers.get(STORE_ID_HEADER) : null;
+    return storeIds != null
+            && storeIds.size() == 1
+            && STORE_ID.matcher(storeIds.getFirst()).matches()
+        ? storeIds.getFirst()
+        : null;
+  }
+
   /**
    * Returns a matching leg or, only for a contractual 404 LEG_NOT_FOUND, an empty result. Protocol
    * and transport failures propagate to the resolver's UNKNOWN path. In particular, absence
@@ -270,25 +402,35 @@ public class ParticipantClient {
    */
   public Optional<LegResponsePayload> queryLegStatus(
       String baseUrl, String transactionId, String direction) {
+    return queryLegStatus(baseUrl, transactionId, direction, null);
+  }
+
+  /** As above, and a leg counts as absent only in the store {@code expectedStoreId}, if given. */
+  public Optional<LegResponsePayload> queryLegStatus(
+      String baseUrl, String transactionId, String direction, String expectedStoreId) {
     String leg = direction.toUpperCase(Locale.ROOT);
     String url = normalizeUrl(baseUrl) + "/finsim/v1/payments/" + transactionId + "?leg=" + leg;
     validateTargetSafety(url);
     try {
-      LegResponsePayload response =
+      ResponseEntity<LegResponsePayload> reply =
           restClient
               .get()
               .uri(url)
               .retrieve()
               .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
-              .body(LegResponsePayload.class);
-      validateLeg(response, transactionId, leg);
-      return Optional.of(response);
+              .toEntity(LegResponsePayload.class);
+      validateLeg(reply.getBody(), transactionId, leg);
+      return Optional.of(reply.getBody().from(reply.getHeaders()));
     } catch (RestClientResponseException ex) {
       if (ex.getStatusCode().value() != 404) {
         throw ex;
       }
       ParticipantErrorPayload error = paymentError(ex);
       if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
+        String storeId = storeIdIn(ex.getResponseHeaders());
+        if (expectedStoreId != null && !expectedStoreId.equals(storeId)) {
+          throw new ReplacedStoreException(expectedStoreId, storeId);
+        }
         return Optional.empty();
       }
       throw new IndeterminateLegException("Participant 404 without a valid LEG_NOT_FOUND error");

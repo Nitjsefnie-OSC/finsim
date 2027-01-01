@@ -102,6 +102,12 @@ export default function UnknownReconciliationPage() {
           <a className="underline" href={`${REPO_ISSUES}/305`}>#305</a> /{" "}
           <a className="underline" href={`${REPO_BLOB}/docs/contract-v1.md`}>contract-v1.md</a>).
         </p>
+        <p>
+          A bank that lost its data reports a payment that it applied as missing. If the bank sends a{" "}
+          <a className="underline" href={`${REPO_BLOB}/docs/contract-v1.md#store-id`}>store ID</a>, FinSim
+          notices the new store, keeps the transfer <code>UNKNOWN</code> for a manual review and sends
+          nothing.
+        </p>
       </section>
 
       <section id="lost-debit" className="scroll-mt-24 space-y-4">

@@ -42,6 +42,11 @@ public class TransferPersistenceHelper {
     this(transferRepository, stageRepository, null, null);
   }
 
+  /** Returns the store ID that the last payment with this institution was saved with, if any. */
+  public String lastStoreId(String institutionId) {
+    return transferRepository.findLastStoreId(institutionId).orElse(null);
+  }
+
   // Publish the run/key and its operation together, before any participant calls.
   @Transactional
   public void persistWithdrawal(Transfer transfer, AtmWithdrawalEntity withdrawal) {
