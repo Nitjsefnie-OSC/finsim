@@ -577,13 +577,17 @@ class ParticipantClientTest {
   }
 
   private void expectMissingLeg(String storeId) {
+    expectMissing("http://localhost:9001/finsim/v1/payments/tx-563?leg=DEBIT", storeId);
+  }
+
+  private void expectMissing(String url, String storeId) {
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(MediaType.APPLICATION_JSON);
     if (storeId != null) {
       headers.add("FinSim-Store-Id", storeId);
     }
     mockServer
-        .expect(requestTo("http://localhost:9001/finsim/v1/payments/tx-563?leg=DEBIT"))
+        .expect(requestTo(url))
         .andRespond(
             withStatus(HttpStatus.NOT_FOUND)
                 .headers(headers)
@@ -750,6 +754,25 @@ class ParticipantClientTest {
     for (String now : List.of("store-2", "without a usable ID")) {
       assertThatThrownBy(
               () -> client.queryLegStatus("http://localhost:9001", "tx-563", "DEBIT", "store-1"))
+          .isInstanceOf(ParticipantClient.ReplacedStoreException.class)
+          .hasMessageContaining("store-1")
+          .hasMessageContaining(now);
+    }
+    mockServer.verify();
+  }
+
+  @Test
+  void aDispenseIsAbsentOnlyInTheStoreKnownBeforeTheDebit() {
+    String url = "http://localhost:9005/finsim/v1/atm/dispenses/tx-563";
+    expectMissing(url, "store-1");
+    expectMissing(url, "store-2");
+    expectMissing(url, null);
+
+    assertThat(client.queryAtmDispenseStatus("http://localhost:9005", "tx-563", "store-1"))
+        .isEmpty();
+    for (String now : List.of("store-2", "without a usable ID")) {
+      assertThatThrownBy(
+              () -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-563", "store-1"))
           .isInstanceOf(ParticipantClient.ReplacedStoreException.class)
           .hasMessageContaining("store-1")
           .hasMessageContaining(now);

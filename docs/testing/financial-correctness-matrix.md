@@ -60,6 +60,7 @@ Each row inherits section 1. Use the named suite fixture where amounts differ fr
 | FC-016 | Attempt unbalanced, cross-currency or destructive journal writes | Invalid writes leave no committed changes. Check Java and PostgreSQL enforcement separately. Valid multi-currency entries balance within each currency | L |
 | FC-017 | Run seeded transfers and compare projections with journal replay | Exact per-account and per-currency equivalence, conserved totals and no mutation of original entries | L, M |
 | FC-018 | Request ATM 200, confirm 80 dispensed | One debit 200, one compensating credit 120, net customer debit 80. Verify dispense and compensation stages. Replay sends no additional withdrawal | A |
+| FC-018b | As FC-018, but the dispense reply is lost and the ATM gets a new store ID | UNKNOWN / QUERY_DISPENSE with needsManualReview, no compensation. The confirmation of 80 then posts one compensating credit 120. A replaced bank gets no compensation until its original store is back | B |
 | FC-019 | Lose dispense reply or compensation reply | QUERY_DISPENSE must not redispatch cash. Confirm actual dispense before compensation. For COMPENSATE_UNFULFILLED recover original credit. Escalate conflicting evidence | A |
 | FC-020 | Submit invalid currency, malformed money or unsupported precision | Reject invalid request before financial effects. Include 1.0000000000000001 as a precision probe. No silent normalization | W for validation. Gap — demonstrate exact probe across clients |
 

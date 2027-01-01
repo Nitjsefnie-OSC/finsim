@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
@@ -40,6 +41,7 @@ public class AtmService {
   private final Map<String, Stored> byIdempotencyKey = new HashMap<>();
   private final Map<String, DispenseRecord> dispensesByTx = new HashMap<>();
   private SampleFaultSpec armedFault;
+  private volatile String storeId = UUID.randomUUID().toString();
 
   public AtmService(AtmProperties props) {
     this.props = props;
@@ -48,6 +50,11 @@ public class AtmService {
 
   public AtmProperties properties() {
     return props;
+  }
+
+  /** Names the records of this terminal: they live in memory, so each start has a new ID. */
+  public String storeId() {
+    return storeId;
   }
 
   /** Executes a physical dispense request idempotently per {@code Idempotency-Key}. */
@@ -126,6 +133,7 @@ public class AtmService {
     byIdempotencyKey.clear();
     dispensesByTx.clear();
     armedFault = null;
+    storeId = UUID.randomUUID().toString();
   }
 
   public synchronized SampleFaultSpec armFault(SampleFaultSpec spec) {

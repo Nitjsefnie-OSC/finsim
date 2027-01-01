@@ -162,11 +162,15 @@ paths:
       responses:
         "200":
           description: Replay of an earlier identical dispense command.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DispenseResult" }
         "201":
           description: Physical dispense outcome established or diagnostics pending.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DispenseResult" }
@@ -176,6 +180,8 @@ paths:
           $ref: "#/components/responses/IdempotencyConflict"
         "422":
           description: Impossible dispense or conservation/cassette rejection.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -185,17 +191,21 @@ paths:
       tags: [Participant contract]
       operationId: getAtmDispenseStatus
       summary: Query authoritative physical dispense outcome for an ATM withdrawal.
-      description: FinSim uses this during UNKNOWN resolution; returns DIAGNOSTICS_PENDING when unsettled or 404 when never received.
+      description: FinSim uses this during UNKNOWN resolution; returns DIAGNOSTICS_PENDING when unsettled or 404 when never received (see FinSim-Store-Id).
       parameters:
         - $ref: "#/components/parameters/TransactionId"
       responses:
         "200":
           description: Physical dispense status.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DispenseResult" }
         "404":
           description: The ATM terminal has no record of this dispense command.
+          headers:
+            FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1289,11 +1299,11 @@ components:
   headers:
     StoreId:
       description: |
-        Names the store that holds this institution's payment legs, the same on every reply. It is kept
-        over a restart on the same data, and is new for a store that was created, wiped, replaced or
-        restored from an older backup. Instances that share a store send the same ID. FinSim takes a
-        missing leg for never received only in the store that it knew before the debit. A repeated
-        header, a comma or another invalid value counts as no ID.
+        Names the store that holds this institution's payment legs or an ATM's dispenses, the same on
+        every reply. It is kept over a restart on the same data, and is new for a store that was
+        created, wiped, replaced or restored from an older backup. Instances that share a store send
+        the same ID. FinSim takes a missing leg or dispense for never received only in the store that
+        it knew before the debit. A repeated header, a comma or another invalid value counts as no ID.
       required: false
       schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[!-+\\--~]+$" }
   parameters:

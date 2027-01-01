@@ -48,6 +48,7 @@ public class TransferOrchestrator {
 
   private final Registry registry;
   private final ParticipantClient participantClient;
+  private final ParticipantStores stores;
   private final TransferPersistenceHelper persistenceHelper;
   private final OwnedCalls ownedCalls;
   private final TransferTraceRecorder traceRecorder;
@@ -69,6 +70,7 @@ public class TransferOrchestrator {
       SimulationRunContext runContext) {
     this.registry = registry;
     this.participantClient = participantClient;
+    this.stores = new ParticipantStores(participantClient, persistenceHelper);
     this.persistenceHelper = persistenceHelper;
     this.ownedCalls = ownedCalls;
     this.traceRecorder = traceRecorder;
@@ -241,8 +243,8 @@ public class TransferOrchestrator {
     }
 
     // Ask for the stores before the transfer exists, so that its age does not include the answer.
-    String sourceStoreId = storeId(fromInst);
-    String destinationStoreId = storeId(toInst);
+    String sourceStoreId = stores.storeId(fromInst);
+    String destinationStoreId = stores.storeId(toInst);
 
     // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
     Instant now = clock.instant();
@@ -537,7 +539,7 @@ public class TransferOrchestrator {
             debitCallAt);
       }
       // Row 7: Query timed out or errored -> stays UNKNOWN
-      flagReplacedStore(transfer, ex);
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
       transfer.recordStage(
           "query_debit",
           StageOutcome.UNKNOWN,
@@ -625,7 +627,7 @@ public class TransferOrchestrator {
             creditCallAt);
       }
       // Row 7: Credit query timed out or errored -> stays UNKNOWN
-      flagReplacedStore(transfer, ex);
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
       transfer.recordStage(
           "query_credit",
           StageOutcome.UNKNOWN,
@@ -783,7 +785,7 @@ public class TransferOrchestrator {
             System.currentTimeMillis() - revStart,
             revCallAt);
       }
-      flagReplacedStore(transfer, ex);
+      ParticipantStores.flagReplacedStore(transfer, ex, clock.instant());
       transfer.recordStage(
           "query_reversal",
           StageOutcome.UNKNOWN,
@@ -918,32 +920,7 @@ public class TransferOrchestrator {
       throw new RegistryExceptions.CapabilityNotSupported(
           institution.id(), Capability.STATUS_QUERY);
     }
-    if (storeId != null) {
-      return participantClient.queryLegStatus(
-          institution.baseUrl(), transactionId, direction, storeId);
-    }
-    Optional<ParticipantClient.LegResponsePayload> leg =
-        participantClient.queryLegStatus(institution.baseUrl(), transactionId, direction);
-    if (leg.isEmpty()) {
-      // Nobody knows whether the store that has an ID now is the one that got the debit.
-      String storeIdNow = storeId(institution);
-      if (storeIdNow != null) {
-        throw new ParticipantClient.ReplacedStoreException(null, storeIdNow);
-      }
-    }
-    return leg;
-  }
-
-  private String storeId(Institution institution) {
-    return participantClient.storeId(
-        institution.baseUrl(), () -> persistenceHelper.lastStoreId(institution.id()));
-  }
-
-  /** Only a person can tell what a store that is gone had applied. */
-  private void flagReplacedStore(Transfer transfer, Exception failure) {
-    if (failure instanceof ParticipantClient.ReplacedStoreException) {
-      transfer.updateResolutionStatus(transfer.getPendingAction(), true, clock.instant());
-    }
+    return stores.queryLeg(institution, transactionId, direction, storeId);
   }
 
   private static String normalizeRejectionReason(String rejectionReason) {
