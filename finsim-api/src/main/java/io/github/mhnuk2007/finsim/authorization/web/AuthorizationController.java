@@ -96,7 +96,7 @@ public class AuthorizationController {
   @GetMapping("/{authorizationId}")
   @Operation(
       operationId = "getAuthorization",
-      summary = "Read a card authorization in the active run")
+      summary = "Read a card authorization, also of an ended run")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",

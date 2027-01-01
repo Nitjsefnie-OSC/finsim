@@ -30,7 +30,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V20__transfer_pending_debit_index.sql` adds `idx_transfers_pending_debits`, a partial index on the unresolved transfers of each source account ([#564](https://github.com/mhnuk2007/finsim/issues/564)).
   - `finsim-api/src/main/resources/db/migration/V21__fault_rule_instance_id.sql` adds `fault_rules.instance_id`, a random value for each row, since a restored rule has the ID of the one it replaces. Reservation and compensation both match `(id, instance_id)`. If the selected row was replaced before reservation, evaluation retries against the current rules ([#99](https://github.com/mhnuk2007/finsim/issues/99)).
   - `finsim-api/src/main/resources/db/migration/V22__transfer_store_ids.sql` adds `transfers.source_store_id` and `transfers.destination_store_id`, the [store IDs](contract-v1.md#store-id) of both banks, or of the bank and the ATM, before the debit ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V23__authorization_id_index.sql` adds `idx_authorizations_id`, since an authorization of an ended run is read by its ID alone ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, `V23`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -222,7 +223,7 @@ Append-only debit/credit posting lines (the sole source of financial truth), pro
 
 ### Card Authorizations (V11)
 
-- `authorizations` stores the cardholder, merchant, state, virtual deadline, and scale-8 monetary amounts for each run. Its composite primary key is `(simulation_run_id, id)`. The runtime serializes monetary transitions with row locks.
+- `authorizations` stores the cardholder, merchant, state, virtual deadline, and scale-8 monetary amounts for each run. Its composite primary key is `(simulation_run_id, id)`, and `idx_authorizations_id` (`V23`) finds one of an ended run by its ID. The runtime serializes monetary transitions with row locks.
 - `authorization_captures` records each attempt's stable transfer ID, amount, outcome, and final-capture flag. A partial unique index allows one unsettled attempt per authorization. Restored holds retain their completed transfer links to historical runs. `V15__capture_settlement_owner.sql` adds `settlement_owner` (`UUID`), `settlement_boot` (`VARCHAR(64)`), and `capture_owner_consistency` (`CHECK` requiring both columns to be either both `NULL` or both non-`NULL` with `outcome IN ('PENDING', 'UNKNOWN')` and a non-`NULL` `idempotency_key`).
 - `authorization_events` stores virtual and wall timestamps, request fingerprints, and the original idempotent responses. Create keys are unique within the run. Capture and void share a key namespace within each authorization and run.
 - `transfers.settles_authorization_hold` routes successful local settlement through the hold owner. Its default preserves ordinary transfer accounting for existing rows.
@@ -369,7 +370,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V22`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V23`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:
