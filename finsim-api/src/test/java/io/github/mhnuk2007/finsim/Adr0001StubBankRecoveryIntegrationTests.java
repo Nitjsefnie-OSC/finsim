@@ -806,6 +806,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertManualReviewOfAnEndedRun(id, "COMPENSATE_UNFULFILLED");
     assertManualReviewOfAnEndedRun(id, "COMPENSATE_UNFULFILLED");
     assertNoCompensation(id);
+    assertTracedHealthRequests(id, 0);
   }
 
   @Test
@@ -816,6 +817,39 @@ class Adr0001StubBankRecoveryIntegrationTests {
 
     assertManualReview(id, "COMPENSATE_UNFULFILLED", "store-a-1", "store-2");
     assertNoCompensation(id);
+  }
+
+  @Test
+  void withoutStatusQueryABankThatNowSendsItsFirstIdGetsNoCompensation() throws Exception {
+    String id = startPartialWithdrawalWithoutStatusQuery();
+
+    bankA.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+
+    assertManualReview(id, "COMPENSATE_UNFULFILLED", "without a usable ID", "store-2");
+    assertNoCompensation(id);
+    // The second Resolve knows the new ID already, and asks nobody.
+    assertTracedHealthRequests(id, 1);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"store-a-1, 503", "store-a-1, 0", ", 503", ", 0"})
+  void withoutStatusQueryTheCompensationWaitsForTheHealthEndpoint(String storeId, int status)
+      throws Exception {
+    bankA.storeId = storeId;
+    String id = startPartialWithdrawalWithoutStatusQuery();
+
+    bankA.healthStatus = status;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      JsonNode result = MAPPER.readTree(postResolve(id).body());
+      assertThat(result.path("state").asText()).isEqualTo("UNKNOWN");
+      assertThat(result.path("pendingAction").asText()).isEqualTo("COMPENSATE_UNFULFILLED");
+      assertThat(result.path("needsManualReview").asBoolean()).isFalse();
+    }
+    assertThat(bankA.postKeys).hasSize(1);
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("800.00");
+
+    bankA.healthStatus = 200;
+    assertWithdrawal(postResolve(id), "COMPLETED", "920.00");
   }
 
   @Test
@@ -845,6 +879,21 @@ class Adr0001StubBankRecoveryIntegrationTests {
     AtmWithdrawalEntity withdrawal = withdrawalRepository.findById(id).orElseThrow();
     assertThat(withdrawal.getDispensedAmount()).isEqualByComparingTo("80.00");
     assertThat(withdrawal.getUnfulfilledAmount()).isEqualByComparingTo("120.00");
+  }
+
+  /**
+   * The trace has a call for each time that Resolve asked the bank for its health, and no other.
+   */
+  private void assertTracedHealthRequests(String id, int expected) throws Exception {
+    assertThat(bankA.healthRequests).hasValue(expected);
+    long traced = 0;
+    for (JsonNode event : MAPPER.readTree(getTrace(id)).path("events")) {
+      if ("OUTBOUND_CALL".equals(event.path("kind").asText())
+          && "compensate_unfulfilled".equals(event.path("stage").asText())) {
+        traced++;
+      }
+    }
+    assertThat(traced).isEqualTo(expected);
   }
 
   private void nameStoresOfAWithdrawal() {
@@ -1096,6 +1145,9 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private long seq;
     private volatile StatusReply nextReply;
     private volatile String storeId;
+    // 0 closes the connection without an answer.
+    private volatile int healthStatus = 200;
+    private final AtomicInteger healthRequests = new AtomicInteger();
     // What an ATM pays out at most.
     private volatile BigDecimal cash = new BigDecimal("1000.00");
     private volatile Runnable afterNextMissingLeg = () -> {};
@@ -1112,7 +1164,14 @@ class Adr0001StubBankRecoveryIntegrationTests {
       this.server.createContext("/finsim/v1/atm/dispenses", this::handleDispenses);
       this.server.createContext(
           "/finsim/v1/institution/health",
-          exchange -> writeJson(exchange, 200, Map.of("status", "UP")));
+          exchange -> {
+            healthRequests.incrementAndGet();
+            if (healthStatus == 0) {
+              exchange.close();
+            } else {
+              writeJson(exchange, healthStatus, Map.of("status", "UP"));
+            }
+          });
       this.server.start();
     }
 
@@ -1128,6 +1187,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
       debits.set(0);
       credits.set(0);
       reversals.set(0);
+      healthRequests.set(0);
       nextReply = null;
       postKeys.clear();
     }
