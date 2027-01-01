@@ -31,7 +31,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V21__fault_rule_instance_id.sql` adds `fault_rules.instance_id`, a random value for each row, since a restored rule has the ID of the one it replaces. Reservation and compensation both match `(id, instance_id)`. If the selected row was replaced before reservation, evaluation retries against the current rules ([#99](https://github.com/mhnuk2007/finsim/issues/99)).
   - `finsim-api/src/main/resources/db/migration/V22__transfer_store_ids.sql` adds `transfers.source_store_id` and `transfers.destination_store_id`, the [store IDs](contract-v1.md#store-id) of both banks, or of the bank and the ATM, before the debit ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
   - `finsim-api/src/main/resources/db/migration/V23__authorization_id_index.sql` adds `idx_authorizations_id`, since an authorization of an ended run is read by its ID alone ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, `V23`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V24__simulation_ended_runs.sql` creates `simulation_ended_runs`, which tells a run that a reset or a restore ended from one that a recovery replaced ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, `V23`, `V24`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -277,6 +278,15 @@ Archives the superseded `RESTORE_PENDING` or `FAILED_RESTORE` row from `simulati
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp of the last durable state update |
 | `superseded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | When startup or recovery reset archived the row |
 
+#### `simulation_ended_runs` (`V24__simulation_ended_runs.sql`)
+One row for each run that a reset or a snapshot restore ended, written in the transaction that makes the new run `ACTIVE`. A run that is neither active nor in this table was ended by a recovery, or ended before `V24`. `409 SIMULATION_RUN_ENDED` reads it for `runEndedBy`.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `run_id` | `VARCHAR(64)` | `PRIMARY KEY` | The run that ended |
+| `ended_by` | `VARCHAR(32)` | `NOT NULL CHECK (ended_by IN ('RESET', 'SNAPSHOT_RESTORE'))` | What ended it |
+| `ended_at` | `TIMESTAMPTZ` | `NOT NULL` | When the new run became active |
+
 ---
 
 ### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql` and `V18__add_account_inquiry_capability.sql`)
@@ -370,7 +380,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V23`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V24`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:

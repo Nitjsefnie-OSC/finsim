@@ -183,11 +183,21 @@ public class TransferService {
    */
   public TransferExecutionResult executeTransfer(
       String networkId, String idempotencyKey, CreateTransferRequest request) {
+    return executeTransfer(networkId, idempotencyKey, null, request);
+  }
+
+  /** As above, but only in {@code expectedRunId}, unless it is null. */
+  public TransferExecutionResult executeTransfer(
+      String networkId,
+      String idempotencyKey,
+      String expectedRunId,
+      CreateTransferRequest request) {
 
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    try (WorkPermit permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+    try (WorkPermit permit =
+        SimulationRunContext.acquirePermitOrDefault(runContext, expectedRunId)) {
       String runId = permit.simulationRunId();
 
       // 1. Check if an execution with this idempotency key already exists in the active run

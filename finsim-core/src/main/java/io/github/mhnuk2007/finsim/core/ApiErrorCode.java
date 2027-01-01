@@ -54,6 +54,9 @@ public enum ApiErrorCode {
       "Simulation-control mutation endpoint is disabled in this environment"),
   SIMULATION_BUSY(
       "SIMULATION_BUSY", "Simulation lifecycle transition is in progress; retry once active"),
+  SIMULATION_RUN_ENDED(
+      "SIMULATION_RUN_ENDED",
+      "The request names a simulation run that is not the active one; nothing was changed or sent"),
   SNAPSHOT_NOT_FOUND("SNAPSHOT_NOT_FOUND", "The requested simulation snapshot does not exist"),
   SNAPSHOT_INCOMPATIBLE(
       "SNAPSHOT_INCOMPATIBLE", "Snapshot cannot be restored in this runtime or JVM boot"),

@@ -90,7 +90,7 @@ The idempotency key covers a leg that `resolve` sent too, but not one that it fo
 - `Transfer` gains `pendingAction` (`NONE`, `RETRY_CREDIT`, `REVERSE_DEBIT`) and `needsManualReview` (boolean), populated while the state is `UNKNOWN`.
 - Participant replies gain the optional header `FinSim-Store-Id`. See [Store ID](../contract-v1.md#store-id).
 - `FINSIM_TIMEOUT` is added as a FinSim-specific reason code (not an ISO 20022 code), documented as such.
-- A request that lost its transfer to another one, such as a `resolve`, ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment.
+- A request that lost its transfer to another one, such as a `resolve`, ends with `409 CONCURRENT_MODIFICATION`, not `IDEMPOTENCY_CONFLICT`: the payment may have been made. Idempotency is scoped to the simulation run, so the client retries the identical request only with the original key in the same run. If the active run has changed, for example after a reset or a restore, it verifies the original outcome before it submits another payment. A retry with the run ID in `FinSim-Simulation-Run` is refused in another run ([ADR 0005](0005-simulation-snapshot-reset-restore.md)).
 - Participants **must** honor idempotency: the same key with the same body returns the original result. `finsim verify` checks this.
 
 ## Alternatives considered

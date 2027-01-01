@@ -32,6 +32,29 @@ public final class SimulationExceptions {
     }
   }
 
+  /** The request names a run that is not active (HTTP 409). Nothing was changed or sent. */
+  public static class SimulationRunEndedException extends SimulationException {
+    private final String runId;
+    private final String activeRunId;
+
+    public SimulationRunEndedException(String runId, String activeRunId) {
+      super(
+          ApiErrorCode.SIMULATION_RUN_ENDED,
+          "Simulation run '%s' is not active. The active run is '%s'."
+              .formatted(runId, activeRunId));
+      this.runId = runId;
+      this.activeRunId = activeRunId;
+    }
+
+    public String runId() {
+      return runId;
+    }
+
+    public String activeRunId() {
+      return activeRunId;
+    }
+  }
+
   public static class SnapshotReconciliationRequiredException extends SimulationException {
     public SnapshotReconciliationRequiredException(String message) {
       super(ApiErrorCode.RECONCILIATION_REQUIRED, message);
