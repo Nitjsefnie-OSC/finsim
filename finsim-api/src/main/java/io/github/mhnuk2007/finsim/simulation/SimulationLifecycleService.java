@@ -454,6 +454,7 @@ public class SimulationLifecycleService {
             reconstructed,
             targetRunId,
             activation(
+                RunEnd.SNAPSHOT_RESTORE,
                 runId -> {
                   faultService.replaceRules(payload.faultRules());
                   restoreLedgerBalances(runId, entity.getVirtualTimestamp(), payload.accounts());
@@ -483,6 +484,7 @@ public class SimulationLifecycleService {
         coordinator.reset(
             context,
             activation(
+                RunEnd.RESET,
                 runId -> {
                   faultService.replaceRules(List.of());
                   postConfiguredBaselineBalances(runId, baselineTime);
@@ -496,20 +498,23 @@ public class SimulationLifecycleService {
   }
 
   /** Both transactions run under the same drain, with no connection held during activation. */
-  private PersistenceStep activation(Consumer<String> persistRows) {
+  private PersistenceStep activation(RunEnd endedBy, Consumer<String> persistRows) {
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
       throw new IllegalStateException(
           "Simulation activation requires its own transaction boundaries");
     }
-    return new Activation(persistRows);
+    return new Activation(endedBy, persistRows);
   }
 
   private final class Activation implements PersistenceStep, TransactionSynchronization {
     private final String bootId = coordinator.bootId();
+    private final RunEnd endedBy;
     private final Consumer<String> persistRows;
+    private String source;
     private boolean mayHaveCommitted;
 
-    Activation(Consumer<String> persistRows) {
+    Activation(RunEnd endedBy, Consumer<String> persistRows) {
+      this.endedBy = endedBy;
       this.persistRows = persistRows;
     }
 
@@ -526,7 +531,7 @@ public class SimulationLifecycleService {
     @Override
     public void execute(String targetRunId) {
       // Resolve the live source only after the coordinator has drained work.
-      String source = coordinator.status().activeRunId();
+      source = coordinator.status().activeRunId();
       transactionTemplate.executeWithoutResult(
           status -> {
             advisoryLock.acquireInTransaction();
@@ -552,11 +557,13 @@ public class SimulationLifecycleService {
         transactionTemplate.executeWithoutResult(
             status -> {
               advisoryLock.acquireInTransaction();
-              if (stateRepository.finishPending(
-                      bootId, targetRunId, outcome.name(), Instant.now(wallClock))
-                  != 1) {
+              Instant now = Instant.now(wallClock);
+              if (stateRepository.finishPending(bootId, targetRunId, outcome.name(), now) != 1) {
                 throw new IllegalStateException(
                     "Pending simulation target has been superseded: " + targetRunId);
+              }
+              if (outcome == SimulationLifecycleState.ACTIVE) {
+                stateRepository.recordEnd(source, endedBy.name(), now);
               }
             });
       } catch (RuntimeException failure) {
@@ -569,6 +576,11 @@ public class SimulationLifecycleService {
         throw failure;
       }
     }
+  }
+
+  /** What ended a run that is not active. An unknown run counts as a recovery. */
+  public RunEnd endOf(String runId) {
+    return stateRepository.findEnd(runId).map(RunEnd::valueOf).orElse(RunEnd.RECOVERY);
   }
 
   public SimulationStatusResponse status() {

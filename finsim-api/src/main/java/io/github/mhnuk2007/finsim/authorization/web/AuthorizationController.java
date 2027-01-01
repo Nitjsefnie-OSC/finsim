@@ -5,6 +5,7 @@ import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.AuthorizeReque
 import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.CaptureRequest;
 import io.github.mhnuk2007.finsim.authorization.AuthorizationService;
 import io.github.mhnuk2007.finsim.authorization.web.AuthorizationExceptionHandler.ErrorResponse;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -60,7 +61,7 @@ public class AuthorizationController {
                 schema = @Schema(implementation = ErrorResponse.class))),
     @ApiResponse(
         responseCode = "409",
-        description = "Key conflict or simulation busy",
+        description = "Key conflict, simulation busy or expected run not active",
         content =
             @Content(
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -84,8 +85,11 @@ public class AuthorizationController {
       @Parameter(required = true, schema = @Schema(minLength = 8, maxLength = 128))
           @RequestHeader(value = "Idempotency-Key", required = false)
           String key,
+      @Parameter(description = "Execute the request only in this simulation run")
+          @RequestHeader(value = SimulationRunContext.EXPECTED_RUN_HEADER, required = false)
+          String expectedRunId,
       @RequestBody AuthorizeRequest request) {
-    var result = service.authorize(key, request);
+    var result = service.authorize(key, expectedRunId, request);
     if (result.replay()) {
       return ResponseEntity.ok(result.authorization());
     }
@@ -156,7 +160,8 @@ public class AuthorizationController {
                 schema = @Schema(implementation = ErrorResponse.class))),
     @ApiResponse(
         responseCode = "409",
-        description = "Key conflict, terminal hold, pending capture, or simulation busy",
+        description =
+            "Key conflict, terminal hold, pending capture, simulation busy, or expected run not active",
         content =
             @Content(
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -181,8 +186,11 @@ public class AuthorizationController {
       @Parameter(required = true, schema = @Schema(minLength = 8, maxLength = 128))
           @RequestHeader(value = "Idempotency-Key", required = false)
           String key,
+      @Parameter(description = "Execute the request only in this simulation run")
+          @RequestHeader(value = SimulationRunContext.EXPECTED_RUN_HEADER, required = false)
+          String expectedRunId,
       @RequestBody(required = false) CaptureRequest request) {
-    return service.capture(authorizationId, key, request);
+    return service.capture(authorizationId, key, expectedRunId, request);
   }
 
   @PostMapping("/{authorizationId}/void")
@@ -211,7 +219,8 @@ public class AuthorizationController {
                 schema = @Schema(implementation = ErrorResponse.class))),
     @ApiResponse(
         responseCode = "409",
-        description = "Key conflict, terminal hold, pending capture, or simulation busy",
+        description =
+            "Key conflict, terminal hold, pending capture, simulation busy, or expected run not active",
         content =
             @Content(
                 mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -228,7 +237,10 @@ public class AuthorizationController {
       @PathVariable String authorizationId,
       @Parameter(required = true, schema = @Schema(minLength = 8, maxLength = 128))
           @RequestHeader(value = "Idempotency-Key", required = false)
-          String key) {
-    return service.voidAuthorization(authorizationId, key);
+          String key,
+      @Parameter(description = "Execute the request only in this simulation run")
+          @RequestHeader(value = SimulationRunContext.EXPECTED_RUN_HEADER, required = false)
+          String expectedRunId) {
+    return service.voidAuthorization(authorizationId, key, expectedRunId);
   }
 }
