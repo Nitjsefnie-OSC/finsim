@@ -93,7 +93,7 @@ jobs:
           curl -sS -X POST "$B/api/v1/networks/sandbox/atm/withdrawals" -H 'Content-Type: application/json' -H "Idempotency-Key: drill-$1" -d "{\"from\":{\"institutionId\":\"$2\",\"accountReference\":\"ACC-1\"},\"terminalId\":\"atm-01\",\"money\":{\"amount\":\"200.00\",\"currency\":\"USD\"},\"reference\":\"drill $1\"}" | tee /dev/stderr | jq -r .transactionId; echo >&2
         }
         withdrawal() { curl -sS "$B/api/v1/atm/withdrawals/$1" | jq -r '[.state,.pendingAction,.needsManualReview,.dispensedAmount//"-",.unfulfilledAmount//"-"]|map(tostring|sub("(?<a>[.][0-9]{2})0+$";.a))|join(" ")'; }
-        balance() { docker compose exec -T bank-a wget -qO- http://localhost:9001/sample/accounts | jq -r '."ACC-1"'; }
+        balance() { docker compose exec -T bank-a wget -qO- http://localhost:9001/sample/accounts | jq -r '."ACC-1"' | xargs printf '%.2f'; }
         entries() { docker compose exec -T postgres sh -c "psql -qtA -U \$POSTGRES_USER \$POSTGRES_DB -c \"select count(*), sum(p.amount) filter (where direction = 'DEBIT'), sum(p.amount) filter (where direction = 'CREDIT') from journal_entries e join journal_postings p on p.journal_entry_id = e.id where e.simulation_run_id = '$1'\""; }
         bad=0
         is() { if [[ $2 == "$3" ]]; then echo "OK $1: $2"; else echo "WRONG $1: $2, want $3"; bad=1; fi; }
@@ -121,7 +121,7 @@ jobs:
           is "unsent-$b, credit never arrived" "$(withdrawal "$(<facts/unsent-$b)")" 'UNKNOWN COMPENSATE_UNFULFILLED false 80.00 120.00'
         done
         is 'credits that reached bank-r' "$(credits | jq length)" 2
-        [[ $bad == 0 ]]
+        echo $bad > facts/bad
         curl -sS -X POST "$B/api/v1/faults" -H "$json" -d '{"target":"atm-01","type":"DELAY","delayMs":5}'; echo
         echo; curl -sS "$B/api/v1/clock"; echo; curl -sS "$B/api/v1/faults"; echo
         cat > read.sh <<'S'
@@ -215,7 +215,7 @@ jobs:
         is 'bank-a paid nothing out' "$(balance)" "$start"; echo "entries and sums of the old run $(entries "$old")"
         echo "--- a credit that never arrived goes out once, since the bank has the same store"
         for t in unsent-r unsent-s; do id=$(<facts/$t); for i in 1 2; do resolve "$id"; is "$t, resolve $i" "$(withdrawal "$id")" 'COMPLETED NONE false 80.00 120.00'; done; done
-        is 'credits sent to bank-r' "$(credits | jq -c 'map(.[1]|tonumber)')" '[120,120]'; echo "entries and sums of the old run $(entries "$old")"
+        is 'credits sent to bank-r' "$(credits | jq -c 'map(.[1]|tonumber*1)')" '[120,120]'; echo "entries and sums of the old run $(entries "$old")"
         echo "--- the same losses in the active run are settled"
         for b in a q; do
           fault atm-01 ATM_DISPENSE RESPONSE_LOST_AFTER_PROCESSING; id=$(withdraw "now-cash-$b" "bank-$b"); resolve "$id"; is "now-cash-$b" "$(withdrawal "$id")" 'COMPLETED NONE false 80.00 120.00'
@@ -247,4 +247,4 @@ jobs:
         [[ -n $n && $n = "$(count)" ]] && echo "OK no transfer was stored ($n)" || { echo "WRONG, transfers: $n and $(count)"; bad=1; }
         docker compose exec -T postgres sh -c 'psql -U $POSTGRES_USER $POSTGRES_DB -c "select pg_current_xact_id(), min(created_xid::text::bigint), max(created_xid::text::bigint) from journal_entries"'
         docker compose logs finsim-api | grep -i 'superseding\|recover\|ERROR' | tail
-        exit $((bad + ${differs:-0}))
+        exit $((bad + ${differs:-0} + $(<facts/bad)))
