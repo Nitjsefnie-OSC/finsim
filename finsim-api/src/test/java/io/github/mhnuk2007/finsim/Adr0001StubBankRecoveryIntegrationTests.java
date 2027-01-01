@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -577,8 +578,20 @@ class Adr0001StubBankRecoveryIntegrationTests {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"DEBIT", "ATM_DISPENSE", "COMPENSATE_UNFULFILLED"})
-  void aReplacedStoreNeverDecidesAWithdrawal(String stage) throws Exception {
+  @CsvSource(
+      value = {
+        "DEBIT, store-2",
+        "DEBIT, NULL",
+        "DEBIT, two words",
+        "ATM_DISPENSE, store-2",
+        "ATM_DISPENSE, NULL",
+        "ATM_DISPENSE, two words",
+        "COMPENSATE_UNFULFILLED, store-2",
+        "COMPENSATE_UNFULFILLED, NULL",
+        "COMPENSATE_UNFULFILLED, two words"
+      },
+      nullValues = "NULL")
+  void aReplacedStoreNeverDecidesAWithdrawal(String stage, String newStoreId) throws Exception {
     StubBank target = stage.equals("ATM_DISPENSE") ? atm : bankA;
     nameStoresOfAWithdrawal();
     atm.cash = new BigDecimal("80.00");
@@ -586,14 +599,18 @@ class Adr0001StubBankRecoveryIntegrationTests {
     String id = startUnknownWithdrawal(bankAId);
 
     Runnable bringBackTheOldStore =
-        target.replaceStore("store-2", Map.of("ACC-1", new BigDecimal("1000.00")));
+        target.replaceStore(newStoreId, Map.of("ACC-1", new BigDecimal("1000.00")));
     String pendingAction =
         switch (stage) {
           case "DEBIT" -> "NONE";
           case "ATM_DISPENSE" -> "QUERY_DISPENSE";
           default -> stage;
         };
-    assertManualReview(id, pendingAction, target == atm ? "atm-1" : "store-a-1", "store-2");
+    assertManualReview(
+        id,
+        pendingAction,
+        target == atm ? "atm-1" : "store-a-1",
+        "store-2".equals(newStoreId) ? newStoreId : "without a usable ID");
     assertThat(target.postKeys).isEmpty();
     if (stage.equals("DEBIT")) {
       assertThat(atm.postKeys).isEmpty();
