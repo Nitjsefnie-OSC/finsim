@@ -29,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -40,6 +41,7 @@ class TransferWorkflowTests {
 
   @MockitoBean ParticipantClient participantClient;
   @Autowired FaultService faultService;
+  @Autowired JdbcTemplate jdbc;
 
   @BeforeEach
   void cleanFaultRules() {
@@ -1337,5 +1339,44 @@ class TransferWorkflowTests {
             eq("http://localhost:9001"),
             argThat(k -> k != null && k.endsWith("-rev") && !k.equals(txId + "-rev")),
             any());
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #582: a payment that /resolve takes over while it runs returns 409 CONCURRENT_MODIFICATION")
+  void paymentChangedByAnotherRequestHasItsOwnErrorCode() throws Exception {
+    String key = randomKey();
+    String payload = transferJson("bank-a", "ACC-1", "bank-b", "ACC-2", "100.00", "REF-582");
+    for (String leg : List.of("DEBIT", "CREDIT")) {
+      when(participantClient.queryLegStatus(any(), any(), eq(leg)))
+          .thenAnswer(
+              call ->
+                  Optional.of(
+                      new ParticipantClient.LegResponsePayload(
+                          call.getArgument(1), leg, "COMPLETED", null, "ack-582", "SYNTHETIC")));
+    }
+    when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-debit")), any()))
+        .thenReturn(PaymentCallOutcome.completed("deb-582"));
+    // The credit takes longer than a transfer may stay IN_PROGRESS, and another client resolves it.
+    when(participantClient.applyLeg(any(), argThat(k -> k != null && k.endsWith("-credit")), any()))
+        .thenAnswer(
+            call -> {
+              String id = call.<ParticipantClient.LegRequestPayload>getArgument(2).transactionId();
+              jdbc.update(
+                  "update transfers set updated_at = updated_at - interval '1 hour' where id = ?",
+                  id);
+              assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state"))
+                  .isEqualTo("COMPLETED");
+              return PaymentCallOutcome.completed("cred-582");
+            });
+
+    HttpResponse<String> first = postTransfer("sandbox", key, payload);
+    assertThat(first.statusCode()).isEqualTo(409);
+    assertThat(JsonPath.<String>read(first.body(), "$.code")).isEqualTo("CONCURRENT_MODIFICATION");
+
+    // What the message advises: the same request with the same key tells how the payment ended.
+    HttpResponse<String> replay = postTransfer("sandbox", key, payload);
+    assertThat(replay.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(replay.body(), "$.state")).isEqualTo("COMPLETED");
   }
 }

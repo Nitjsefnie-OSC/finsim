@@ -117,7 +117,9 @@ public class TransferExceptionHandler {
     return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(
             new ErrorResponse(
-                "IDEMPOTENCY_CONFLICT",
-                "Concurrent state modification on transfer. Please retry the request."));
+                ApiErrorCode.CONCURRENT_MODIFICATION.code(),
+                "Another request changed this transfer while this one ran, so this response does"
+                    + " not say how it ended. Read the transfer, or repeat the same request with"
+                    + " the same Idempotency-Key; a new key can pay twice."));
   }
 }

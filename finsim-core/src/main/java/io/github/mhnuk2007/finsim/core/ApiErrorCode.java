@@ -25,6 +25,10 @@ public enum ApiErrorCode {
       "The Idempotency-Key header is missing or not between 8 and 128 characters"),
   IDEMPOTENCY_CONFLICT(
       "IDEMPOTENCY_CONFLICT", "The Idempotency-Key was used with a different request body"),
+  CONCURRENT_MODIFICATION(
+      "CONCURRENT_MODIFICATION",
+      "Another request changed the transfer while this one ran; its outcome is not known from this"
+          + " response"),
   RECONCILIATION_REQUIRED(
       "RECONCILIATION_REQUIRED", "Transfer is in UNKNOWN state and must be resolved before retry"),
   TRANSFER_NOT_RESOLVABLE(
