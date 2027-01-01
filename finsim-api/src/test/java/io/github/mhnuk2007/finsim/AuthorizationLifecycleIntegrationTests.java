@@ -39,6 +39,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -387,6 +388,24 @@ class AuthorizationLifecycleIntegrationTests {
     }
     // The active run does not have it, and no other run answers in its place.
     assertThat(get(path + "?simulationRunId=" + runId()).statusCode()).isEqualTo(404);
+
+    for (String invalid : List.of("", "%20%20", "r".repeat(65))) {
+      var refused = get(path + "?simulationRunId=" + invalid);
+      assertThat(refused.statusCode()).as("simulationRunId=%s", invalid).isEqualTo(400);
+      assertThat(JsonPath.<String>read(refused.body(), "$.code")).isEqualTo("INVALID_REQUEST");
+    }
+    assertThat(get(path + "?simulationRunId=" + "r".repeat(64)).statusCode()).isEqualTo(404);
+
+    // Copies with one timestamp: the answer does not follow the order of the rows in the table.
+    jdbc.update("UPDATE authorizations SET created_at = now() WHERE id = ?", id);
+    String last = runs.stream().max(Comparator.naturalOrder()).orElseThrow();
+    for (String rewritten : runs) {
+      jdbc.update(
+          "UPDATE authorizations SET updated_at = now() WHERE simulation_run_id = ? AND id = ?",
+          rewritten,
+          id);
+      assertThat(JsonPath.<String>read(get(path).body(), "$.simulationRunId")).isEqualTo(last);
+    }
   }
 
   @Test
