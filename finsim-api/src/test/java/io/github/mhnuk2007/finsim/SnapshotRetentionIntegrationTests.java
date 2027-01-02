@@ -18,6 +18,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -138,6 +139,21 @@ class SnapshotRetentionIntegrationTests {
     HttpResponse<String> missing = send("DELETE", SNAPSHOTS + "/snap-missing", null);
     assertThat(missing.statusCode()).isEqualTo(404);
     assertThat(code(missing)).isEqualTo("SNAPSHOT_NOT_FOUND");
+  }
+
+  @Test
+  @DisplayName("Issue #328: snapshots of one time are listed by their IDs, the last one first")
+  void listsSnapshotsOfOneTimeInAStableOrder() throws Exception {
+    for (String id : List.of("snap-b", "snap-d", "snap-a", "snap-c")) {
+      insertOfEarlierBoot(id, "2026-01-01T00:00:00Z");
+    }
+    assertThat(JsonPath.<List<String>>read(list(), "$[*].snapshotId"))
+        .containsExactly("snap-d", "snap-c", "snap-b");
+
+    List<String> held = List.of(captured("one"), captured("two"), captured("three"));
+    jdbc.update("UPDATE simulation_snapshots SET created_at = '2026-01-02T00:00:00Z'");
+    assertThat(JsonPath.<List<String>>read(list(), "$[*].snapshotId"))
+        .containsExactlyElementsOf(held.stream().sorted(Comparator.reverseOrder()).toList());
   }
 
   @Test
