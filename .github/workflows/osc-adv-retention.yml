@@ -1,0 +1,126 @@
+# What the API and the Java sample bank keep in memory over repeated sessions.
+name: OSC adv retention
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA to measure'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  retention:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_DB: finsim, POSTGRES_USER: finsim, POSTGRES_PASSWORD: finsim }
+        ports: ['5433:5432']
+        options: --health-cmd "pg_isready -U finsim -d finsim" --health-interval 2s --health-retries 20
+    steps:
+    - uses: actions/checkout@v4
+      with: { ref: '${{ inputs.target_ref }}' }
+    - name: Provenance
+      run: |
+        echo "checked-out SHA $(git rev-parse HEAD)"
+        lscpu | grep -E 'Model name|^CPU\(s\)'; free -h | head -2
+    - uses: actions/setup-java@v6
+      with: { distribution: temurin, java-version: 21 }
+    - uses: gradle/actions/setup-gradle@v6
+    - name: Build
+      run: |
+        ./gradlew -q :finsim-api:bootJar :sample-bank-java:bootJar
+        java -version
+    - name: Measure
+      run: |
+        cat > measure.py <<'PY'
+        import glob, json, os, re, subprocess, time, urllib.error, urllib.request
+        API = "http://localhost:8080"
+        def jar(d): return next(j for j in glob.glob(d + "/build/libs/*.jar") if "plain" not in j)
+        def call(method, url, body=None, key=None):
+            r = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode())
+            if body is not None: r.add_header("Content-Type", "application/json")
+            if key: r.add_header("Idempotency-Key", key)
+            try:
+                with urllib.request.urlopen(r, timeout=60) as a: status, text = a.status, a.read()
+            except urllib.error.HTTPError as e: status, text = e.code, e.read()
+            return status, json.loads(text) if text else None
+        def start(name, path, url, env=None, *args):
+            p = subprocess.Popen(["java", "-Xmx512m", "-jar", jar(path), *args], env={**os.environ, **(env or {})}, stdout=open(name + ".log", "a"), stderr=subprocess.STDOUT)
+            for _ in range(240):
+                try:
+                    if call("GET", url)[0] == 200: return p
+                except OSError: pass
+                time.sleep(0.5)
+            raise SystemExit(name + " did not start: " + open(name + ".log").read()[-3000:])
+        def api(limit=None):
+            return start("api", "finsim-api", API + "/actuator/health", {"FINSIM_SIMULATION_MAX_SNAPSHOTS": str(limit)} if limit else None)
+        def live(p):
+            for _ in range(3): subprocess.run(["jcmd", str(p.pid), "GC.run"], check=True, capture_output=True); time.sleep(0.5)
+            h = subprocess.run(["jcmd", str(p.pid), "GC.class_histogram"], check=True, capture_output=True, text=True).stdout
+            total = int(re.search(r"^Total\s+\d+\s+(\d+)", h, re.M).group(1))
+            count = lambda c: int((re.search(r"^\s*\d+:\s+(\d+)\s+\d+\s+" + re.escape(c) + r"(\s|$)", h, re.M) or [0, 0])[1])
+            return total, count
+        SIM = "io.github.mhnuk2007.finsim."
+        def report(label):
+            total, count = live(server); status = call("GET", API + "/api/v1/simulations/status")[1]
+            clock = call("GET", API + "/api/v1/clock")[1]
+            b, bc = live(bank_a)
+            print(json.dumps({"at": label, "api_live_KiB": total // 1024, "clock_images": count(SIM + "sim.VirtualClockSnapshot"), "snapshots": status["snapshots"], "pendingEvents": clock["pendingEvents"],
+                "bank_live_KiB": b // 1024, "bank_legs": bc(SIM + "samples.bank.BankService$LegRecord"), "bank_keys": bc(SIM + "samples.bank.BankService$Stored")}), flush=True)
+            return total
+        n = 0
+        def expect(want, got):
+            assert got[0] in want, got
+            return got[1]
+        def side(bank): return {"institutionId": bank, "accountReference": "ACC-1" if bank == "bank-a" else "ACC-2"}
+        PAY = {"from": side("bank-a"), "to": side("bank-b"), "money": {"amount": "0.01", "currency": "USD"}, "reference": "retention"}
+        def capture(): return expect([201], call("POST", API + "/api/v1/simulations/snapshots", {"name": f"session-{n}"}))["snapshotId"]
+        def session(retire):
+            """A hold, a payment, a payment whose reply is lost and then resolved, a snapshot, a restore and a reset."""
+            global n; n += 1
+            expect([201], call("POST", API + "/api/v1/authorizations", {"networkId": "sandbox", **{k: PAY[k] for k in ("from", "to", "money")}}, f"retention-hold-{n}"))
+            expect([201], call("POST", API + "/api/v1/networks/sandbox/transfers", PAY, f"retention-pay-{n}"))
+            expect([201], call("POST", API + "/api/v1/faults", {"target": "bank-b", "type": "TIMEOUT", "stage": "CREDIT", "behavior": "RESPONSE_LOST_AFTER_PROCESSING", "times": 1}))
+            lost = expect([201], call("POST", API + "/api/v1/networks/sandbox/transfers", PAY, f"retention-lost-{n}"))
+            assert lost["state"] == "UNKNOWN", lost
+            expect([200], call("POST", API + f"/api/v1/transfers/{lost['transactionId']}/resolve"))
+            snap = capture()
+            expect([200], call("POST", API + f"/api/v1/simulations/snapshots/{snap}/restore"))
+            expect([200], call("POST", API + "/api/v1/simulations/reset"))
+            if retire: expect([204], call("DELETE", API + f"/api/v1/simulations/snapshots/{snap}"))
+            return snap
+        def retire_all():
+            while held := [s for s in call("GET", API + "/api/v1/simulations/snapshots")[1] if s["restorable"]]:
+                for s in held: expect([204], call("DELETE", API + "/api/v1/simulations/snapshots/" + s["snapshotId"]))
+        bank_a = start("bank-a", "samples/bank-java", "http://localhost:9001/finsim/v1/institution/health")
+        bank_b = start("bank-b", "samples/bank-java", "http://localhost:9002/finsim/v1/institution/health", None, "--spring.profiles.active=bank-b")
+        server = api()
+        for _ in range(50): session(True)
+        report("warm: 50 sessions, each snapshot retired")
+        for _ in range(100): session(False)
+        report("100 more sessions, none retired")
+        print("the next capture:", call("POST", API + "/api/v1/simulations/snapshots", {"name": "over"}), flush=True)
+        retire_all(); report("all retired")
+        for _ in range(500): session(True)
+        report("500 more sessions, each retired")
+        kept = [session(False), session(True)]
+        server.terminate(); server.wait()
+        server = api(20000)
+        print("after a restart of the API alone:", [(s["name"], s["restorable"]) for s in call("GET", API + "/api/v1/simulations/snapshots")[1]][:3],
+              [call("POST", API + f"/api/v1/simulations/snapshots/{s}/restore") for s in kept], flush=True)
+        for _ in range(200): capture()
+        retire_all(); zero = report("limit 20000: 200 captures, all retired")
+        for _ in range(10000): capture()
+        full = report("10000 held")
+        print("bytes per held snapshot:", (full - zero) / 10000, flush=True)
+        t = time.time(); listed = len(call("GET", API + "/api/v1/simulations/snapshots")[1]); print("list of", listed, "took", round(time.time() - t, 3), "s", flush=True)
+        t = time.time(); call("GET", API + "/api/v1/simulations/status"); print("status took", round(time.time() - t, 3), "s", flush=True)
+        retire_all(); report("10000 retired")
+        for p in (server, bank_a, bank_b): p.terminate()
+        PY
+        python3 -u measure.py || { tail -40 api.log; exit 1; }
