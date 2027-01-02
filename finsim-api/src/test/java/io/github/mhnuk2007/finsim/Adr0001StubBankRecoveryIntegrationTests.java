@@ -593,18 +593,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
     addFault(bankBId, "TIMEOUT", "CREDIT", LOST_REPLY, 1);
     String id = startUnknownTransfer("ACC-2");
     if (pendingReversal) {
-      Transfer transfer =
-          transferRepository
-              .findById(id)
-              .orElseThrow()
-              .toDomain(stageRepository.findByTransferIdOrderByIdAsc(id));
-      transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, false, Instant.now());
-      transfer.recordStage(
-          "resolve_credit",
-          StageOutcome.UNKNOWN,
-          "[reasonCode=IDEMPOTENCY_CONFLICT] Other request",
-          Instant.now());
-      persistenceHelper.persistTransfer(transfer);
+      saveConflictAsRejection(id);
     }
     bankB.nextReply = MISSING;
 
@@ -616,6 +605,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(getTrace(id)).contains("IDEMPOTENCY_CONFLICT");
     assertThat(bankB.postKeys).containsExactly(id + "-credit", id + "-credit");
 
+    assertTimeoutKeepsReview(id, bankB, bankBId, "CREDIT", "RETRY_CREDIT");
+
     JsonNode settled = MAPPER.readTree(postResolve(id).body());
 
     assertThat(settled.path("state").asText()).isEqualTo("COMPLETED");
@@ -623,6 +614,41 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(bankA.postKeys).containsExactly(id + "-debit");
     assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
     assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+  }
+
+  @Test
+  void aTimeoutKeepsTheReviewOfAConflictThatAnEarlierVersionSaved() throws Exception {
+    bankB.firstAmount = "100.00000000";
+    addFault(bankBId, "TIMEOUT", "CREDIT", LOST_REPLY, 1);
+    String id = startUnknownTransfer("ACC-2");
+    saveConflictAsRejection(id);
+
+    assertTimeoutKeepsReview(id, bankB, bankBId, "CREDIT", "RETRY_CREDIT");
+    assertThat(bankA.postKeys).containsExactly(id + "-debit");
+  }
+
+  @Test
+  void aTimeoutKeepsTheReviewOfAConflictAboutTheReversal() throws Exception {
+    bankA.firstAmount = "100";
+    addFault(bankAId, "TIMEOUT", "REVERSAL", LOST_REPLY, 1);
+    String id = startUnknownTransfer("ACC-CLOSED");
+    bankA.nextReply = MISSING;
+
+    JsonNode conflict = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(conflict.path("state").asText()).isEqualTo("UNKNOWN");
+    assertThat(conflict.path("pendingAction").asText()).isEqualTo("REVERSE_DEBIT");
+    assertThat(conflict.path("needsManualReview").asBoolean()).isTrue();
+
+    assertTimeoutKeepsReview(id, bankA, bankAId, "REVERSAL", "REVERSE_DEBIT");
+
+    JsonNode settled = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(settled.path("state").asText()).isEqualTo("REJECTED");
+    assertThat(settled.path("reasonCode").asText()).isEqualTo("AC04");
+    assertThat(settled.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.reversalCount()).isEqualTo(1);
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("1000.00");
   }
 
   @ParameterizedTest
@@ -642,6 +668,19 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(conflict.path("needsManualReview").asBoolean()).isTrue();
     assertThat(conflict.path("stageHistory").toString())
         .doesNotContain("COMPENSATING_CREDIT_REJECTED");
+
+    if (statusQuery) {
+      assertTimeoutKeepsReview(
+          id, bankA, bankId, "COMPENSATE_UNFULFILLED", "COMPENSATE_UNFULFILLED");
+    } else {
+      // The bank can't be asked for the credit, so it does not get it a third time.
+      addFault(bankId, "TIMEOUT", "COMPENSATE_UNFULFILLED", LOST_REPLY, 1);
+      int sent = bankA.postKeys.size();
+      JsonNode withheld = MAPPER.readTree(postResolve(id).body());
+      assertThat(withheld.path("pendingAction").asText()).isEqualTo("COMPENSATE_UNFULFILLED");
+      assertThat(withheld.path("needsManualReview").asBoolean()).isTrue();
+      assertThat(bankA.postKeys).hasSize(sent);
+    }
 
     JsonNode next = MAPPER.readTree(postResolve(id).body());
 
@@ -1213,6 +1252,38 @@ class Adr0001StubBankRecoveryIntegrationTests {
             transferJson(bankAId, "ACC-1", bankBId, toAccount, "100.00", "USD", "STORE-ID"));
     assertThat(created.statusCode()).isEqualTo(201);
     return MAPPER.readTree(created.body());
+  }
+
+  /** An earlier version took the conflict about the credit for a rejection. */
+  private void saveConflictAsRejection(String id) {
+    Transfer transfer =
+        transferRepository
+            .findById(id)
+            .orElseThrow()
+            .toDomain(stageRepository.findByTransferIdOrderByIdAsc(id));
+    transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, false, Instant.now());
+    transfer.recordStage(
+        "resolve_credit",
+        StageOutcome.UNKNOWN,
+        "[reasonCode=IDEMPOTENCY_CONFLICT] Other request",
+        Instant.now());
+    persistenceHelper.persistTransfer(transfer);
+  }
+
+  /** The bank answers {@code 404} for the leg, and nothing when it is sent again. */
+  private void assertTimeoutKeepsReview(
+      String id, StubBank bank, String bankId, String stage, String pendingAction)
+      throws Exception {
+    addFault(bankId, "TIMEOUT", stage, LOST_REPLY, 1);
+    int sent = bank.postKeys.size();
+    bank.nextReply = MISSING;
+
+    JsonNode result = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(bank.postKeys).hasSize(sent + 1);
+    assertThat(result.path("state").asText()).isEqualTo("UNKNOWN");
+    assertThat(result.path("pendingAction").asText()).isEqualTo(pendingAction);
+    assertThat(result.path("needsManualReview").asBoolean()).isTrue();
   }
 
   private String startUnknownTransfer(String toAccount) throws Exception {
