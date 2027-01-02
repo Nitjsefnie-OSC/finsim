@@ -128,13 +128,16 @@ class BankCapacityTest {
   void aRejectionNeedsAPlaceAndIsRepeatedInAClosedLedger() {
     BankService bank = bank(2);
     PaymentLegRequest tooMuch = debit("tx-1", "5000.00");
+    assertApplied(bank.applyLeg("key-credit", credit("tx-0", "1.00")));
+    // A rejected debit has no refund, so the one place that is left is enough.
     assertRefused(bank.applyLeg("key-too-much", tooMuch), "AM04");
+    assertUsage(bank, 2, 0, false);
     assertFull(bank.applyLeg("key-too-much-2", debit("tx-2", "5000.00")));
 
     assertRefused(bank.applyLeg("key-too-much", tooMuch), "AM04");
     assertThat(bank.status("tx-1", Direction.DEBIT)).isPresent();
     assertThat(bank.status("tx-2", Direction.DEBIT)).isEmpty();
-    assertUsage(bank, 1, 0, true);
+    assertUsage(bank, 2, 0, true);
   }
 
   @ParameterizedTest

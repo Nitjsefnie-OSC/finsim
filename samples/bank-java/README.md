@@ -94,7 +94,7 @@ A completed debit `D` has room for one refund, in a closed ledger too:
 The names of that refund are protected, so that nothing else uses them up:
 
 - While `D` waits for its refund, a payment that has `D` in `reversalOf`, the key `D-rev` or the adjustment key, or that is a credit with the ID `D-rev` or `D-adj`, has to be that refund. If not, it gets a `422` and **nothing is stored**, so the real refund can still use its key and ID.
-- After the refund, each of these names gives `DUPL`.
+- After the refund, each of these names gives `DUPL`. A closed ledger knows only its stored keys, so a new key gives `MS03` there.
 - A reversal or an adjustment key whose debit this bank does not know gives `MS03`. An ID or a key that only ends in `-rev` or `-adj` proves nothing, so that payment is an ordinary one.
 - A debit whose refund names are in use already is rejected with `DUPL` before money moves, since it could not be refunded.
 

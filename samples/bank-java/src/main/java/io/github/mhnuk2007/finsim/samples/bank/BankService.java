@@ -135,7 +135,7 @@ public class BankService {
       if (rejection != null) {
         return rejection.toOutcome();
       }
-    } else if (!admit(request.direction() == Direction.DEBIT ? 2 : 1)) {
+    } else if (!admit(rejection == null && request.direction() == Direction.DEBIT ? 2 : 1)) {
       return LEDGER_FULL.toOutcome();
     }
 
@@ -180,8 +180,8 @@ public class BankService {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Whether the ledger has room. A debit needs a second place for its refund. The first refusal
-   * closes the ledger, so that no later request with the same key is taken.
+   * Whether the ledger has room. A debit that moves money needs a second place for its refund. The
+   * first refusal closes the ledger, so that no later request with the same key is taken.
    */
   private boolean admit(int places) {
     closed |= byIdempotencyKey.size() + refundableDebits + places > props.maxLedgerEntries();
@@ -208,6 +208,7 @@ public class BankService {
     return ids;
   }
 
+  /** The name without {@code -rev} or {@code -adj}: both have four characters. */
   private static String withoutSuffix(String name) {
     return name.substring(0, name.length() - "-rev".length());
   }
