@@ -49,7 +49,7 @@ For each `resolve` call, FinSim queries leg status with `GET /finsim/v1/payments
 `409 IDEMPOTENCY_CONFLICT` says that the participant has seen the key with another request. It does not say whether that request was applied, so it is no rejection ([#596](https://github.com/mhnuk2007/finsim/issues/596)).
 
 - The payment stays `UNKNOWN` with the pending action of its leg and `needsManualReview`. A conflict never causes a reversal or a compensation. The trace keeps the answer with its code.
-- The next `resolve` asks the participant again. If it reports the leg, that record decides, and the flag goes away.
+- The next `resolve` asks the participant again. If it reports the leg, that record decides, and the flag goes away. If the leg is still missing, it is sent again, and a timeout of that call leaves the flag set: the stage history keeps the conflict.
 - This happens to payments from before FinSim wrote each amount in one way ([contract rule 3](../contract-v1.md#request-and-response-rules)): their first request can have `100` or `100.00000000`, and the one sent again has `100.00`. If the first one arrives after the lookup, the second one conflicts with it.
 - An earlier version saved such a conflict as a rejection with `REVERSE_DEBIT`. If the source has no reversal yet, `resolve` goes back to the credit. A reversal that was already sent stays.
 

@@ -699,7 +699,11 @@ public class TransferOrchestrator {
         }
         case TIMED_OUT -> {
           transfer.updateResolutionStatus(
-              PendingAction.RETRY_CREDIT, creditOutcome.needsReview(), clock.instant());
+              PendingAction.RETRY_CREDIT,
+              creditOutcome.needsReview()
+                  || ParticipantClient.hadConflict(
+                      transfer, "credit_destination", "resolve_credit"),
+              clock.instant());
           transfer.recordStage(
               "resolve_credit",
               StageOutcome.UNKNOWN,
@@ -893,9 +897,11 @@ public class TransferOrchestrator {
       }
       case TIMED_OUT -> {
         // Reversal call timed out: stays UNKNOWN with pendingAction: REVERSE_DEBIT,
-        // needsManualReview: false, or true after an idempotency conflict
+        // needsManualReview: false, or true after an idempotency conflict, this one or an earlier
         transfer.updateResolutionStatus(
-            PendingAction.REVERSE_DEBIT, revOutcome.needsReview(), clock.instant());
+            PendingAction.REVERSE_DEBIT,
+            revOutcome.needsReview() || ParticipantClient.hadConflict(transfer, "resolve_reversal"),
+            clock.instant());
         transfer.recordStage(
             "resolve_reversal",
             StageOutcome.UNKNOWN,

@@ -925,9 +925,10 @@ public class AtmWithdrawalOrchestrator {
    * Asks the bank for the compensation before it is sent, also the first time. It names no debit
    * that a new store could miss, so a bank that lost the debit would pay it out. A bank without
    * {@code STATUS_QUERY} is asked for its store ID instead, each time. It gets the credit under the
-   * same key again, so the store that already has it does not pay it twice. A credit that the bank
-   * has rejected is never sent again: only the bank's own record of it can still settle the
-   * withdrawal.
+   * same key again, so the store that already has it does not pay it twice. After an idempotency
+   * conflict it does not get the credit again, since its answer could not tell what it has applied.
+   * A credit that the bank has rejected is never sent again: only the bank's own record of it can
+   * still settle the withdrawal.
    */
   private Transfer resolvePendingCompensation(
       Transfer transfer, AtmWithdrawalEntity withdrawal, Institution fromInst) {
@@ -935,8 +936,11 @@ public class AtmWithdrawalOrchestrator {
       traceRecorder.recordStage(transfer.getId(), "compensate_unfulfilled", clock.instant());
     }
     boolean rejectedBefore = bankRejectedCompensation(transfer);
+    boolean canAsk = fromInst.capabilities().contains(Capability.STATUS_QUERY);
+    boolean conflictStays =
+        !canAsk && ParticipantClient.hadConflict(transfer, "compensate_unfulfilled");
     Optional<LegResponsePayload> creditOpt;
-    if (fromInst.capabilities().contains(Capability.STATUS_QUERY)) {
+    if (canAsk) {
       creditOpt =
           queryPaymentLegSafe(
               transfer,
@@ -946,7 +950,9 @@ public class AtmWithdrawalOrchestrator {
               "CREDIT");
     } else {
       creditOpt =
-          rejectedBefore ? Optional.empty() : checkStoreBeforeUnaskedCredit(transfer, fromInst);
+          rejectedBefore || conflictStays
+              ? Optional.empty()
+              : checkStoreBeforeUnaskedCredit(transfer, fromInst);
     }
     if (creditOpt == null) {
       return transfer;
@@ -993,6 +999,17 @@ public class AtmWithdrawalOrchestrator {
           "compensate_unfulfilled",
           StageOutcome.FAILED,
           "Compensating credit not sent again: the issuing bank has rejected it",
+          clock.instant());
+      persistTransfer(transfer);
+      return transfer;
+    }
+
+    if (conflictStays) {
+      transfer.updateResolutionStatus(PendingAction.COMPENSATE_UNFULFILLED, true, clock.instant());
+      transfer.recordStage(
+          "compensate_unfulfilled",
+          StageOutcome.UNKNOWN,
+          "Compensating credit not sent again after an idempotency conflict: the issuing bank cannot be asked whether it was applied",
           clock.instant());
       persistTransfer(transfer);
       return transfer;
@@ -1112,7 +1129,10 @@ public class AtmWithdrawalOrchestrator {
       case TIMED_OUT -> {
         if (prev == TransferState.UNKNOWN) {
           transfer.updateResolutionStatus(
-              PendingAction.COMPENSATE_UNFULFILLED, outcome.needsReview(), clock.instant());
+              PendingAction.COMPENSATE_UNFULFILLED,
+              outcome.needsReview()
+                  || ParticipantClient.hadConflict(transfer, "compensate_unfulfilled"),
+              clock.instant());
           transfer.recordStage(
               "compensate_unfulfilled",
               StageOutcome.UNKNOWN,

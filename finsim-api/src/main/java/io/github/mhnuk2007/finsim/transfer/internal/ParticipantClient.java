@@ -8,6 +8,7 @@ import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
 import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
+import io.github.mhnuk2007.finsim.core.Transfer;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.HttpURLConnection;
@@ -320,8 +321,22 @@ public class ParticipantClient {
   }
 
   private static String conflictDetails(String message) {
-    return "The participant knows this Idempotency-Key with another request, which does not tell whether it was applied: "
+    return IDEMPOTENCY_CONFLICT
+        + ": the participant knows this Idempotency-Key with another request, which does not tell whether it was applied: "
         + message;
+  }
+
+  /**
+   * Whether one of these stages has ended in an idempotency conflict before. The stage history
+   * keeps the code, also that of a conflict which an earlier version took for a rejection.
+   */
+  static boolean hadConflict(Transfer transfer, String... stages) {
+    return transfer.getStageHistory().stream()
+        .anyMatch(
+            entry ->
+                List.of(stages).contains(entry.stage())
+                    && entry.details() != null
+                    && entry.details().contains(IDEMPOTENCY_CONFLICT));
   }
 
   /**
