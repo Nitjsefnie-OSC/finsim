@@ -41,7 +41,10 @@ import io.github.mhnuk2007.finsim.sim.VirtualClockSnapshotParticipant;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationSnapshotSummary;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationStatusResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationTransitionResponse;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SnapshotRetention;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.InvalidSimulationRequestException;
+import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SnapshotLimitReachedException;
+import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SnapshotRetiredException;
 import io.github.mhnuk2007.finsim.simulation.SimulationProperties.BaselineBalanceProperty;
 import io.github.mhnuk2007.finsim.simulation.internal.SimulationAdvisoryLock;
 import io.github.mhnuk2007.finsim.simulation.internal.SimulationSnapshotEntity;
@@ -54,19 +57,23 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -140,6 +147,8 @@ public class SimulationLifecycleService {
 
   record ExtensionState(int version, JsonNode state) {}
 
+  private record HeldSnapshot(VirtualClockSnapshot clock, Instant createdAt) {}
+
   record SimulationSnapshotPayload(
       int schemaVersion,
       String bootId,
@@ -164,7 +173,8 @@ public class SimulationLifecycleService {
   private final Clock wallClock;
   private final TransactionTemplate transactionTemplate;
   private final ObjectMapper objectMapper;
-  private final Map<String, VirtualClockSnapshot> clockSnapshots = new ConcurrentHashMap<>();
+  // At most properties.maxSnapshots(). An image leaves with its retirement or with the boot.
+  private final Map<String, HeldSnapshot> heldSnapshots = new ConcurrentHashMap<>();
 
   private final List<SimulationSnapshotExtension> extensions;
 
@@ -253,7 +263,7 @@ public class SimulationLifecycleService {
       if (freshRunId == null) {
         throw new IllegalStateException("Startup simulation initialization returned null runId.");
       }
-      clockSnapshots.clear();
+      heldSnapshots.clear();
       virtualClock.reset(baselineTime);
       faultService.evaluator().resetAll();
       coordinator.initializeState(freshRunId, SimulationLifecycleState.ACTIVE);
@@ -278,11 +288,13 @@ public class SimulationLifecycleService {
           "Snapshot 'name' must not exceed " + MAX_SNAPSHOT_NAME_LENGTH + " characters.");
     }
 
+    requireFreeSnapshotPlace(); // Refuse before the drain turns other requests away.
     return coordinator.captureSnapshot(
         normalizedName,
         description,
         virtualClock.now(),
         captured -> {
+          requireFreeSnapshotPlace(); // Exact here, where no other capture can run.
           VirtualClockSnapshotParticipant.State clockState =
               extractParticipantState(
                   captured,
@@ -347,15 +359,54 @@ public class SimulationLifecycleService {
                             clockSnapshot.now(),
                             payloadJson,
                             checksum,
-                            captured.createdAt());
+                            // As PostgreSQL stores it, so that a later read gives the same time.
+                            captured.createdAt().truncatedTo(ChronoUnit.MICROS));
                     return snapshotRepository.save(entity);
                   });
           if (persisted == null) {
             throw new IllegalStateException("Snapshot persistence returned null.");
           }
-          clockSnapshots.put(persisted.getSnapshotId(), clockSnapshot);
+          heldSnapshots.put(
+              persisted.getSnapshotId(), new HeldSnapshot(clockSnapshot, persisted.getCreatedAt()));
           return toSummary(persisted);
         });
+  }
+
+  private void requireFreeSnapshotPlace() {
+    if (heldSnapshots.size() >= properties.maxSnapshots()) {
+      throw new SnapshotLimitReachedException(properties.maxSnapshots());
+    }
+  }
+
+  /**
+   * The snapshots that were not retired: all that this boot can restore, then the newest of the
+   * others, together at most {@link SimulationProperties#maxSnapshots()}.
+   */
+  public List<SimulationSnapshotSummary> listSnapshots() {
+    Set<String> held = Set.copyOf(heldSnapshots.keySet());
+    List<SimulationSnapshotSummary> snapshots =
+        new ArrayList<>(snapshotRepository.findRestorable(held));
+    int left = properties.maxSnapshots() - snapshots.size();
+    if (left > 0) {
+      snapshots.addAll(snapshotRepository.findNotRestorable(held, Limit.of(left)));
+    }
+    return snapshots;
+  }
+
+  /**
+   * Ends a snapshot on request: its clock image is released and its row stays as history. Retiring
+   * it again changes nothing. A restore that already holds the image finishes.
+   */
+  public void retireSnapshot(String snapshotId) {
+    controlGuard.requireControlEnabled("DELETE /api/v1/simulations/snapshots/{snapshotId}");
+    String trimmedId = snapshotId.trim();
+    Integer found =
+        transactionTemplate.execute(
+            status -> snapshotRepository.retire(trimmedId, Instant.now(wallClock)));
+    if (found == null || found == 0) {
+      throw new SnapshotNotFoundException(trimmedId);
+    }
+    heldSnapshots.remove(trimmedId);
   }
 
   /**
@@ -369,10 +420,16 @@ public class SimulationLifecycleService {
     }
     String trimmedId = snapshotId.trim();
 
+    // Before the row, which a retirement writes before it releases the image: a restore that finds
+    // the row not retired has its image.
+    HeldSnapshot held = heldSnapshots.get(trimmedId);
     SimulationSnapshotEntity entity =
         snapshotRepository
             .findById(trimmedId)
             .orElseThrow(() -> new SnapshotNotFoundException(trimmedId));
+    if (entity.getRetiredAt() != null) {
+      throw new SnapshotRetiredException(trimmedId, entity.getRetiredAt());
+    }
 
     String actualChecksum = sha256Hex(entity.getPayloadJson());
     if (!MessageDigest.isEqual(
@@ -390,8 +447,7 @@ public class SimulationLifecycleService {
               .formatted(trimmedId, entity.getBootId(), activeBootId));
     }
 
-    VirtualClockSnapshot clockSnapshot = clockSnapshots.get(trimmedId);
-    if (clockSnapshot == null) {
+    if (held == null) {
       throw new SnapshotIncompatibleException(
           "Snapshot '%s' has no active in-memory virtual clock image for boot '%s'."
               .formatted(trimmedId, activeBootId));
@@ -418,7 +474,7 @@ public class SimulationLifecycleService {
         VirtualClockSnapshotParticipant.PARTICIPANT_ID,
         new ParticipantStateEntry(
             VirtualClockSnapshotParticipant.STATE_VERSION,
-            new VirtualClockSnapshotParticipant.State(payload.bootId(), clockSnapshot)));
+            new VirtualClockSnapshotParticipant.State(payload.bootId(), held.clock())));
     participantEntries.put(
         FaultEvaluatorSnapshotParticipant.PARTICIPANT_ID,
         new ParticipantStateEntry(
@@ -592,7 +648,14 @@ public class SimulationLifecycleService {
         virtualClock.now(),
         status.inFlightOperations(),
         status.draining(),
-        controlGuard.isControlEnabled());
+        controlGuard.isControlEnabled(),
+        new SnapshotRetention(
+            heldSnapshots.size(),
+            properties.maxSnapshots(),
+            heldSnapshots.values().stream()
+                .map(HeldSnapshot::createdAt)
+                .min(Comparator.naturalOrder())
+                .orElse(null)));
   }
 
   private void postConfiguredBaselineBalances(String runId, Instant virtualTimestamp) {
@@ -770,6 +833,7 @@ public class SimulationLifecycleService {
         entity.getBootId(),
         entity.getVirtualTimestamp(),
         entity.getCreatedAt(),
-        entity.getChecksumSha256());
+        entity.getChecksumSha256(),
+        true);
   }
 }

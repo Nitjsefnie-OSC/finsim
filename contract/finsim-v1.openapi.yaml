@@ -1176,6 +1176,23 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/simulations/snapshots:
+    get:
+      tags: [Simulation Control]
+      operationId: listSimulationSnapshots
+      summary: List simulation snapshots that were not retired.
+      description: |
+        Every snapshot that this JVM boot can restore (`restorable: true`), then those of earlier
+        boots, which no boot can restore any more. Each part is ordered newest first. The list has
+        at most `finsim.simulation.max-snapshots` entries, so the oldest ones of earlier boots can
+        be missing. Snapshots of this boot are never left out.
+      responses:
+        "200":
+          description: The snapshots, without their captured state.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SimulationSnapshotSummary" }
     post:
       tags: [Simulation Control]
       operationId: captureSimulationSnapshot
@@ -1184,8 +1201,11 @@ paths:
         Captures active virtual clock state (boot-scoped in memory), persisted active fault rules,
         per-rule PRNG state, and ledger account balances under exclusive quiescence into
         `simulation_snapshots`. Virtual-clock scheduled callbacks remain boot-scoped and can only
-        be restored within the same JVM `bootId` (ADR 0005 D5). Blocked with 403
-        `SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`.
+        be restored within the same JVM `bootId` (ADR 0005 D5). The server holds at most
+        `finsim.simulation.max-snapshots` of them. At that limit a capture is refused with 409
+        `SNAPSHOT_LIMIT_REACHED` and changes nothing. No snapshot is dropped to make room: retire
+        one first. Blocked with 403 `SIMULATION_CONTROL_DISABLED` when
+        `finsim.simulation.control-enabled=false`.
       requestBody:
         required: true
         content:
@@ -1205,12 +1225,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Cannot capture a snapshot during a lifecycle or work-quiescence conflict (`SIMULATION_BUSY`) or with an unsettled card capture (`RECONCILIATION_REQUIRED`).
+          description: Cannot capture a snapshot during a lifecycle or work-quiescence conflict (`SIMULATION_BUSY`), with an unsettled card capture (`RECONCILIATION_REQUIRED`), or while the server holds as many snapshots as it may (`SNAPSHOT_LIMIT_REACHED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
           description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`), or the snapshot could not be captured (`INTERNAL_ERROR`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/simulations/snapshots/{snapshotId}:
+    delete:
+      tags: [Simulation Control]
+      operationId: retireSimulationSnapshot
+      summary: Retire a simulation snapshot.
+      description: |
+        Releases the snapshot's in-memory clock image and its place under
+        `finsim.simulation.max-snapshots`. Its database record stays as history, and no run, journal
+        entry or trace changes. It can never be restored again (410 `SNAPSHOT_RETIRED`). Retiring it
+        again changes nothing and also returns 204. Blocked with 403 `SIMULATION_CONTROL_DISABLED`
+        when `finsim.simulation.control-enabled=false`.
+      parameters:
+        - $ref: "#/components/parameters/SnapshotId"
+      responses:
+        "204":
+          description: The snapshot is retired.
+        "403":
+          description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Snapshot ID was not found (`SNAPSHOT_NOT_FOUND`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1249,6 +1296,11 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: Another lifecycle transition is in progress (`SIMULATION_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410":
+          description: The snapshot was retired (`SNAPSHOT_RETIRED`). The active run is unchanged.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1310,8 +1362,8 @@ paths:
       description: |
         Read-only view of the last active run ID (`activeRunId`), `lifecycleStatus` (`ACTIVE`,
         `RESTORE_PENDING`, or `FAILED_RESTORE`), process `bootId`, current `virtualNow`, active
-        in-flight permit count, draining state, and whether mutating simulation controls are
-        enabled (`controlEnabled`).
+        in-flight permit count, draining state, whether mutating simulation controls are
+        enabled (`controlEnabled`), and how many snapshots the server holds (`snapshots`).
         Note: `POST /api/v1/simulations/reset` and restore return `simulationRunId` for the
         target transition run, while `GET /api/v1/simulations/status` returns `activeRunId`
         (keeping the last active run until activation finishes; see `docs/architecture/simulation-lifecycle.md`).
@@ -1329,6 +1381,7 @@ paths:
                 inFlightOperations: 0
                 draining: false
                 controlEnabled: true
+                snapshots: { retained: 2, limit: 100, oldestCreatedAt: "2026-12-30T09:15:00Z" }
 
 components:
   headers:
@@ -1942,7 +1995,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, CONCURRENT_MODIFICATION, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SIMULATION_RUN_ENDED, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, CONCURRENT_MODIFICATION, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SIMULATION_RUN_ENDED, SNAPSHOT_NOT_FOUND, SNAPSHOT_LIMIT_REACHED, SNAPSHOT_RETIRED, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
         stage: { type: [string, "null"] }
         emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }
@@ -2032,7 +2085,7 @@ components:
 
     SimulationSnapshotSummary:
       type: object
-      required: [snapshotId, name, sourceRunId, bootId, virtualTimestamp, createdAt, checksumSha256]
+      required: [snapshotId, name, sourceRunId, bootId, virtualTimestamp, createdAt, checksumSha256, restorable]
       properties:
         snapshotId: { type: string, examples: [snap-1234abcd] }
         name: { type: string, examples: [post-bank-a-deposit-baseline] }
@@ -2042,6 +2095,11 @@ components:
         virtualTimestamp: { type: string, format: date-time }
         createdAt: { type: string, format: date-time }
         checksumSha256: { type: string }
+        restorable:
+          type: boolean
+          description: |
+            Whether this server process holds the snapshot's clock image, without which it cannot be
+            restored. False for every snapshot of an earlier boot.
 
     SimulationTransitionResponse:
       type: object
@@ -2055,7 +2113,7 @@ components:
 
     SimulationStatusResponse:
       type: object
-      required: [activeRunId, lifecycleStatus, bootId, virtualNow, inFlightOperations, draining, controlEnabled]
+      required: [activeRunId, lifecycleStatus, bootId, virtualNow, inFlightOperations, draining, controlEnabled, snapshots]
       properties:
         activeRunId: { type: string }
         lifecycleStatus: { $ref: "#/components/schemas/SimulationLifecycleStatus" }
@@ -2064,4 +2122,18 @@ components:
         inFlightOperations: { type: integer, minimum: 0 }
         draining: { type: boolean }
         controlEnabled: { type: boolean }
+        snapshots:
+          type: object
+          description: The snapshots that this server process holds and can restore.
+          required: [retained, limit, oldestCreatedAt]
+          properties:
+            retained: { type: integer, minimum: 0 }
+            limit:
+              type: integer
+              minimum: 1
+              description: "`finsim.simulation.max-snapshots`. At this number a capture is refused."
+            oldestCreatedAt:
+              type: [string, "null"]
+              format: date-time
+              description: Wall-clock time of the oldest capture held, or null without one.
 

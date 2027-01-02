@@ -32,7 +32,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V22__transfer_store_ids.sql` adds `transfers.source_store_id` and `transfers.destination_store_id`, the [store IDs](contract-v1.md#store-id) of both banks, or of the bank and the ATM, before the debit ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
   - `finsim-api/src/main/resources/db/migration/V23__authorization_id_index.sql` adds `idx_authorizations_id`, since an authorization of an ended run is read by its ID alone ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
   - `finsim-api/src/main/resources/db/migration/V24__simulation_ended_runs.sql` creates `simulation_ended_runs`, which tells a run that a reset or a restore ended from one that a recovery replaced ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, `V23`, `V24`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V25__simulation_snapshot_retirement.sql` adds `simulation_snapshots.retired_at`, the time a snapshot was retired on request ([#328](https://github.com/mhnuk2007/finsim/issues/328)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, `V22`, `V23`, `V24`, `V25`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -259,6 +260,7 @@ Persisted named simulation snapshots carrying source lineage, boot affinity, ser
 | `payload_json` | `TEXT` | `NOT NULL` | Deterministic JSON payload covering clock metadata, accounts/holds, active `fault_rules`, and versioned per-rule PRNG cursors |
 | `checksum_sha256` | `VARCHAR(64)` | `NOT NULL` | Constant-time verified SHA-256 hex digest of `payload_json` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
+| `retired_at` | `TIMESTAMPTZ` | Nullable | When the snapshot was retired on request (`V25`); it can no longer be restored, and the row stays as history |
 
 *Index*: `idx_simulation_snapshots_created_at` on `created_at DESC`.
 
@@ -380,7 +382,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V24`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V25`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:

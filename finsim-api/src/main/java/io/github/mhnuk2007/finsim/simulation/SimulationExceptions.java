@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.simulation;
 
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
+import java.time.Instant;
 
 /** Exceptions exposed by the {@code finsim.simulation} module API. */
 public final class SimulationExceptions {
@@ -52,6 +53,26 @@ public final class SimulationExceptions {
 
     public String activeRunId() {
       return activeRunId;
+    }
+  }
+
+  /** The server holds as many snapshots as it may (HTTP 409). Nothing was captured. */
+  public static class SnapshotLimitReachedException extends SimulationException {
+    public SnapshotLimitReachedException(int limit) {
+      super(
+          ApiErrorCode.SNAPSHOT_LIMIT_REACHED,
+          "All %d places for snapshots are taken (finsim.simulation.max-snapshots). Retire one with DELETE /api/v1/simulations/snapshots/{snapshotId} first."
+              .formatted(limit));
+    }
+  }
+
+  /** The snapshot was retired on request (HTTP 410). */
+  public static class SnapshotRetiredException extends SimulationException {
+    public SnapshotRetiredException(String snapshotId, Instant retiredAt) {
+      super(
+          ApiErrorCode.SNAPSHOT_RETIRED,
+          "Snapshot '%s' was retired at %s and can no longer be restored."
+              .formatted(snapshotId, retiredAt));
     }
   }
 

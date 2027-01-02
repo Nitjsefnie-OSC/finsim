@@ -56,8 +56,10 @@ The [registry](registry.md) accepts explicit inquiry declarations from V18 onwar
 | `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | Remove an institution from a network (`403 ADMIN_DISABLED` when disabled in `prod`) |
 | `GET /api/v1/clock` | Inspect virtual clock state (`virtualNow`, `baseline`, `pendingEvents`, `controlEnabled`) |
 | `POST /api/v1/clock/advance` | Deterministically advance virtual business time (`advanceBy` XOR `advanceTo`; `403 SIMULATION_CONTROL_DISABLED` when disabled in `prod`) |
-| `GET /api/v1/simulations/status` | Inspect the active run, boot ID and control settings |
-| `POST /api/v1/simulations/snapshots` | Capture a named platform snapshot |
+| `GET /api/v1/simulations/status` | Inspect the active run, boot ID, control settings and the number of held snapshots |
+| `GET /api/v1/simulations/snapshots` | List snapshots and whether this JVM boot can restore them |
+| `POST /api/v1/simulations/snapshots` | Capture a named platform snapshot (`409 SNAPSHOT_LIMIT_REACHED` at the configured limit) |
+| `DELETE /api/v1/simulations/snapshots/{snapshotId}` | Retire a snapshot, whose record stays as history |
 | `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | Restore into a new run during the same JVM boot |
 | `POST /api/v1/simulations/reset` | Start a new baseline run without resetting external banks |
 | `POST /api/v1/authorizations` | Reserve funds in the platform ledger |
