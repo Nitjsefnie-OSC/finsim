@@ -70,7 +70,7 @@ jobs:
             total, count = live(server); status = call("GET", API + "/api/v1/simulations/status")[1]
             clock = call("GET", API + "/api/v1/clock")[1]
             b, bc = live(bank_a)
-            print(json.dumps({"at": label, "api_live_KiB": total // 1024, "clock_images": count(SIM + "sim.VirtualClockSnapshot"), "snapshots": status["snapshots"], "pendingEvents": clock["pendingEvents"],
+            print(json.dumps({"at": label, "api_live_KiB": total // 1024, "clock_images": count(SIM + "sim.VirtualClockSnapshot"), "snapshots": status.get("snapshots"), "pendingEvents": clock["pendingEvents"],
                 "bank_live_KiB": b // 1024, "bank_legs": bc(SIM + "samples.bank.BankService$LegRecord"), "bank_keys": bc(SIM + "samples.bank.BankService$Stored")}), flush=True)
             return total
         n = 0
@@ -92,14 +92,17 @@ jobs:
             snap = capture()
             expect([200], call("POST", API + f"/api/v1/simulations/snapshots/{snap}/restore"))
             expect([200], call("POST", API + "/api/v1/simulations/reset"))
-            if retire: expect([204], call("DELETE", API + f"/api/v1/simulations/snapshots/{snap}"))
+            if retire and not OLD: expect([204], call("DELETE", API + f"/api/v1/simulations/snapshots/{snap}"))
             return snap
         def retire_all():
+            if OLD: return
             while held := [s for s in call("GET", API + "/api/v1/simulations/snapshots")[1] if s["restorable"]]:
                 for s in held: expect([204], call("DELETE", API + "/api/v1/simulations/snapshots/" + s["snapshotId"]))
         bank_a = start("bank-a", "samples/bank-java", "http://localhost:9001/finsim/v1/institution/health")
         bank_b = start("bank-b", "samples/bank-java", "http://localhost:9002/finsim/v1/institution/health", None, "--spring.profiles.active=bank-b")
         server = api()
+        OLD = call("GET", API + "/api/v1/simulations/snapshots")[0] != 200  # before the list and the retirement
+        print("without retirement:", OLD, flush=True)
         for _ in range(50): session(True)
         report("warm: 50 sessions, each snapshot retired")
         for _ in range(100): session(False)
@@ -111,7 +114,7 @@ jobs:
         kept = [session(False), session(True)]
         server.terminate(); server.wait()
         server = api(20000)
-        print("after a restart of the API alone:", [(s["name"], s["restorable"]) for s in call("GET", API + "/api/v1/simulations/snapshots")[1]][:3],
+        print("after a restart of the API alone:", OLD or [(s["name"], s["restorable"]) for s in call("GET", API + "/api/v1/simulations/snapshots")[1]][:3],
               [call("POST", API + f"/api/v1/simulations/snapshots/{s}/restore") for s in kept], flush=True)
         for _ in range(200): capture()
         retire_all(); zero = report("limit 20000: 200 captures, all retired")
