@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.github.mhnuk2007.finsim.core.PendingAction;
+import io.github.mhnuk2007.finsim.core.StageOutcome;
+import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.LedgerAuditReport;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
@@ -15,7 +18,9 @@ import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalEntity;
 import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalRepository;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferPersistenceHelper;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferStageRepository;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -28,6 +33,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -54,6 +60,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String LOST_REPLY = "RESPONSE_LOST_AFTER_PROCESSING";
+  private static final StatusReply MISSING =
+      new StatusReply(404, "{\"code\":\"LEG_NOT_FOUND\",\"message\":\"missing\"}");
 
   @Value("${local.server.port}")
   int port;
@@ -63,6 +71,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
   @Autowired SimulationLifecycleService lifecycle;
   @Autowired SimulationRunContext runContext;
   @Autowired TransferRepository transferRepository;
+  @Autowired TransferStageRepository stageRepository;
+  @Autowired TransferPersistenceHelper persistenceHelper;
   @Autowired AtmWithdrawalRepository withdrawalRepository;
   @Autowired ParticipantClient participantClient;
 
@@ -562,18 +572,84 @@ class Adr0001StubBankRecoveryIntegrationTests {
     String id = startUnknownTransfer("ACC-2");
 
     // The lookup comes before the credit, and the credit sent again after it.
-    bankB.nextReply =
-        new StatusReply(
-            404,
-            """
-            {"code":"LEG_NOT_FOUND","message":"missing"}
-            """);
+    bankB.nextReply = MISSING;
     JsonNode result = MAPPER.readTree(postResolve(id).body());
 
     assertThat(result.path("state").asText()).isEqualTo("COMPLETED");
     assertThat(bankB.postKeys).containsExactly(id + "-credit", id + "-credit");
     assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
     assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+  }
+
+  /**
+   * A version before the one amount format sent the first credit, and the bank applied it after the
+   * lookup. {@code pendingReversal}: that version then saved the conflict as a rejection.
+   */
+  @ParameterizedTest
+  @CsvSource({"100.00000000, false", "100, false", "100.00000000, true"})
+  void aConflictAboutTheCreditNeverPaysTheDebitBack(String firstAmount, boolean pendingReversal)
+      throws Exception {
+    bankB.firstAmount = firstAmount;
+    addFault(bankBId, "TIMEOUT", "CREDIT", LOST_REPLY, 1);
+    String id = startUnknownTransfer("ACC-2");
+    if (pendingReversal) {
+      Transfer transfer =
+          transferRepository
+              .findById(id)
+              .orElseThrow()
+              .toDomain(stageRepository.findByTransferIdOrderByIdAsc(id));
+      transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, false, Instant.now());
+      transfer.recordStage(
+          "resolve_credit",
+          StageOutcome.UNKNOWN,
+          "[reasonCode=IDEMPOTENCY_CONFLICT] Other request",
+          Instant.now());
+      persistenceHelper.persistTransfer(transfer);
+    }
+    bankB.nextReply = MISSING;
+
+    JsonNode conflict = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(conflict.path("state").asText()).isEqualTo("UNKNOWN");
+    assertThat(conflict.path("pendingAction").asText()).isEqualTo("RETRY_CREDIT");
+    assertThat(conflict.path("needsManualReview").asBoolean()).isTrue();
+    assertThat(getTrace(id)).contains("IDEMPOTENCY_CONFLICT");
+    assertThat(bankB.postKeys).containsExactly(id + "-credit", id + "-credit");
+
+    JsonNode settled = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(settled.path("state").asText()).isEqualTo("COMPLETED");
+    assertThat(settled.path("needsManualReview").asBoolean()).isFalse();
+    assertThat(bankA.postKeys).containsExactly(id + "-debit");
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
+    assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aConflictAboutTheCompensationIsNoRejection(boolean statusQuery) throws Exception {
+    String bankId = statusQuery ? bankAId : registerBankWithoutStatusQuery();
+    atm.cash = new BigDecimal("80.00");
+    addFault(bankId, "TIMEOUT", "COMPENSATE_UNFULFILLED", LOST_REPLY, 1);
+    bankA.firstAmount = "120";
+    String id = startUnknownWithdrawal(bankId);
+    bankA.nextReply = statusQuery ? MISSING : null;
+
+    JsonNode conflict = MAPPER.readTree(postResolve(id).body());
+
+    assertThat(conflict.path("state").asText()).isEqualTo("UNKNOWN");
+    assertThat(conflict.path("pendingAction").asText()).isEqualTo("COMPENSATE_UNFULFILLED");
+    assertThat(conflict.path("needsManualReview").asBoolean()).isTrue();
+    assertThat(conflict.path("stageHistory").toString())
+        .doesNotContain("COMPENSATING_CREDIT_REJECTED");
+
+    JsonNode next = MAPPER.readTree(postResolve(id).body());
+
+    // Only a bank that can be asked for the credit can settle it.
+    assertThat(next.path("state").asText()).isEqualTo(statusQuery ? "COMPLETED" : "UNKNOWN");
+    assertThat(next.path("needsManualReview").asBoolean()).isEqualTo(!statusQuery);
+    assertThat(bankA.creditCount()).isEqualTo(1);
+    assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("920.00");
   }
 
   @Test
@@ -1302,6 +1378,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
     // Several IDs, separated by "|", are sent as several headers.
     private volatile String storeId;
     private volatile String creditRejection;
+    // The next credit counts as sent with this text of its amount.
+    private volatile String firstAmount;
     // 0 closes the connection without an answer.
     private volatile int healthStatus = 200;
     private final AtomicInteger healthRequests = new AtomicInteger();
@@ -1451,6 +1529,10 @@ class Adr0001StubBankRecoveryIntegrationTests {
         leg.put("provenance", "SYNTHETIC");
         legs.put(txId + ":" + dir, leg);
         if (key != null) {
+          if (firstAmount != null && "CREDIT".equals(dir)) {
+            body.put("money", Map.of("amount", firstAmount, "currency", "USD"));
+            firstAmount = null;
+          }
           idempotentRequests.put(key, body);
           idempotentResponses.put(key, leg);
         }
