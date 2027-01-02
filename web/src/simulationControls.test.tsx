@@ -13,6 +13,7 @@ vi.mock("@/features/workbench/TopologyCanvas", () => ({
 
 const SAVE = "POST /api/v1/simulations/snapshots";
 const RESTORE = "POST /api/v1/simulations/snapshots/snap-1/restore";
+const RETIRE = "DELETE /api/v1/simulations/snapshots/snap-1";
 const RESET = "POST /api/v1/simulations/reset";
 
 /** The servers by the start of their address. */
@@ -35,8 +36,11 @@ async function click(name: string | RegExp) {
   await wait();
 }
 
-async function save(name: string) {
+const nameSnapshot = (name: string) =>
   fireEvent.change(panel().getByLabelText("Snapshot name"), { target: { value: name } });
+
+async function save(name: string) {
+  nameSnapshot(name);
   await click("Save Snapshot");
 }
 
@@ -62,9 +66,20 @@ async function connect(url: string) {
   await openPanel();
 }
 
+/** What another client saves on the server. */
+const saveElsewhere = (name: string, on = server, bootId = "boot-1") =>
+  on.snapshots.push({
+    snapshotId: `snap-${on.snapshots.length + 1}`,
+    name,
+    sourceRunId: "run-1",
+    bootId,
+    virtualTimestamp: "2026-01-01T00:00:00Z",
+  });
+
 beforeEach(() => {
   vi.useFakeTimers();
   resetDemoEngine();
+  for (const { snapshotId } of demoEngine.listSnapshots()) demoEngine.retireSnapshot(snapshotId);
   window.localStorage.clear();
   window.sessionStorage.clear();
   server = new FakeSimulation();
@@ -79,7 +94,7 @@ beforeEach(() => {
     const request = `${method} ${pathname}`;
     if (isLost(request)) throw new TypeError("Failed to fetch");
     const { status, json } = gateway[request] ?? answer;
-    return new Response(JSON.stringify(json), { status });
+    return new Response(status === 204 ? null : JSON.stringify(json), { status });
   });
 });
 
@@ -256,24 +271,9 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
     expect(button("+1h")).toBeEnabled();
   });
 
-  it("offer no snapshot of an earlier boot", async () => {
-    await open("tab=workbench&mode=live");
-    await save("old");
-    server.status = { ...server.status, bootId: "boot-2", activeRunId: "run-2" };
-    await wait(5_100);
-    await save("new");
-
-    expect(button("Restore old")).toBeDisabled();
-    expect(panel().getByText("Ended when the server restarted")).toBeInTheDocument();
-    expect(button("Restore new")).toBeEnabled();
-  });
-
   it("restore a snapshot of another tab by its ID, or show why the server refuses", async () => {
-    const snapshot = { name: "elsewhere", sourceRunId: "run-1", virtualTimestamp: "2026-01-01T00:00:00Z" };
-    server.snapshots.push(
-      { ...snapshot, snapshotId: "snap-1", bootId: "boot-0" },
-      { ...snapshot, snapshotId: "snap-2", bootId: "boot-1" },
-    );
+    saveElsewhere("elsewhere", server, "boot-0");
+    saveElsewhere("elsewhere");
     await open("tab=workbench&mode=live");
     const restoreById = async (snapshotId: string) => {
       fireEvent.change(panel().getByLabelText("Snapshot ID"), { target: { value: snapshotId } });
@@ -311,7 +311,7 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
   it("list the snapshots of the connected server only, also one that was saved late", async () => {
     servers["http://server-2:8080"] = new FakeSimulation();
     await open("tab=workbench&mode=live");
-    const release = server.hold(/snapshots$/);
+    const release = server.hold(/^POST .*snapshots$/);
     await save("of the first");
 
     await connect("http://server-2:8080");
@@ -329,20 +329,14 @@ describe("the snapshot and reset controls of a Live simulation (#210)", () => {
 describe("the inputs for a snapshot (#210)", () => {
   it("belong to their server, also when a late answer of it empties them", async () => {
     servers["http://server-2:8080"] = new FakeSimulation();
-    server.snapshots.push({
-      snapshotId: "snap-1",
-      name: "elsewhere",
-      sourceRunId: "run-1",
-      bootId: "boot-1",
-      virtualTimestamp: "2026-01-01T00:00:00Z",
-    });
+    saveElsewhere("elsewhere");
     const inputs = () => ["Snapshot name", "Snapshot ID"].map((label) => panel().getByLabelText(label));
     const type = (value: string) => inputs().forEach((input) => fireEvent.change(input, { target: { value } }));
     const expectValue = (value: string) => inputs().forEach((input) => expect(input).toHaveValue(value));
 
     await open("tab=workbench&mode=live");
     type("snap-1");
-    const releaseSave = server.hold(/snapshots$/);
+    const releaseSave = server.hold(/^POST .*snapshots$/);
     await click("Save Snapshot");
     await connect("http://server-2:8080");
     expectValue("");
@@ -360,6 +354,152 @@ describe("the inputs for a snapshot (#210)", () => {
     releaseRestore();
     await wait();
     expectValue("snap-1");
+  });
+});
+
+describe("the snapshots that a Live server holds (#328)", () => {
+  const LIVE = "tab=workbench&mode=live";
+  const offered = () => panel().queryAllByRole("button", { name: /^Restore (?!by ID)/ }).map(({ ariaLabel }) => ariaLabel);
+
+  it("include those of other clients, and follow what these save and retire", async () => {
+    saveElsewhere("first");
+    await open(LIVE);
+    expect(offered()).toEqual(["Restore first"]);
+    expect(panel().getByText("1 of 100 places taken.")).toBeInTheDocument();
+    saveElsewhere("second");
+    server.retired.add("snap-1");
+    await wait(5_100);
+    expect(offered()).toEqual(["Restore second"]);
+  });
+
+  it("are history after a restart, also in a list from before it", async () => {
+    saveElsewhere("older", server, "boot-0");
+    saveElsewhere("old");
+    await open(LIVE);
+    const history = () => panel().getByRole("list", { name: "Snapshot history", hidden: true });
+    expect(offered()).toEqual(["Restore old"]);
+    expect(within(history()).getByText("older")).toBeInTheDocument();
+
+    const releaseList = server.hold(/^GET .*snapshots$/);
+    server.status = { ...server.status, bootId: "boot-2", activeRunId: "run-2" };
+    await wait(5_100);
+    expect(offered()).toEqual([]);
+    expect(within(history()).getByText("old")).toBeInTheDocument();
+    expect(panel().getByText("History (2)")).toBeInTheDocument();
+    expect(panel().getByText("0 of 100 places taken.")).toBeInTheDocument();
+
+    releaseList();
+    await save("new");
+    expect(offered()).toEqual(["Restore new"]);
+    expect(panel().getByText("History (2)")).toBeInTheDocument();
+  });
+
+  it("leave no room for another at the limit until one is retired", async () => {
+    server.snapshotLimit = 1;
+    await open(LIVE);
+    await save("first");
+    expect(panel().getByText(/^1 of 1 places taken\. Retire a snapshot/)).toBeInTheDocument();
+    nameSnapshot("second");
+    expect(button("Save Snapshot")).toBeDisabled();
+    await click("Retire first");
+    await click("Save Snapshot");
+    expect(offered()).toEqual(["Restore second"]);
+    expect(server.changes).toEqual([SAVE, RETIRE, SAVE]);
+  });
+
+  it("show that another client took the last place", async () => {
+    server.snapshotLimit = 1;
+    await open(LIVE);
+    saveElsewhere("elsewhere");
+    await save("late");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save the snapshot: The server holds 1");
+    expect(offered()).toEqual(["Restore elsewhere"]);
+    expect(button("Save Snapshot")).toBeDisabled();
+  });
+
+  it("stay retired when a list from before the request comes late", async () => {
+    await open(LIVE);
+    await save("start");
+    confirm.mockReturnValueOnce(false);
+    await click("Retire start");
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/No client can restore it again/));
+    expect(server.changes).toEqual([SAVE]);
+
+    const releaseList = server.hold(/^GET .*snapshots$/);
+    await wait(5_000);
+    await click("Retire start");
+    expect(server.changes).toEqual([SAVE, RETIRE]);
+    expect(offered()).toEqual([]);
+    releaseList();
+    await wait();
+    expect(offered()).toEqual([]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("are retired on their own server only, whichever is shown when the answer comes", async () => {
+    const second = new FakeSimulation();
+    servers["http://server-2:8080"] = second;
+    saveElsewhere("of the first");
+    saveElsewhere("of the second", second);
+    await open(LIVE);
+    const release = server.hold(/^DELETE/);
+    await click("Retire of the first");
+    await connect("http://server-2:8080");
+    release();
+    await wait();
+    expect(offered()).toEqual(["Restore of the second"]);
+    expect(screen.queryByText(/Retired snapshot/)).not.toBeInTheDocument();
+    server.hold(/^GET .*snapshots$/);
+    await connect("");
+    expect(offered()).toEqual([]);
+  });
+
+  it("are read again after a retirement without an answer", async () => {
+    saveElsewhere("start");
+    await open(LIVE);
+    isLost = (request) => request === RETIRE;
+    await click("Retire start");
+    expect(screen.getByRole("alert")).toHaveTextContent(/retire "start"\. It may have been applied/);
+    expect(offered()).toEqual([]);
+  });
+
+  it("are read again when a restore finds its snapshot retired", async () => {
+    saveElsewhere("start");
+    await open(LIVE);
+    server.retired.add("snap-1");
+    await click("Restore start");
+    expect(screen.getByRole("alert")).toHaveTextContent("Snapshot snap-1 was retired");
+    expect(offered()).toEqual([]);
+    expect(runChanged(1, 2)).not.toBeInTheDocument();
+  });
+
+  it("cannot be retired while the server disabled its controls, but can after a failed restore", async () => {
+    saveElsewhere("start");
+    await open(LIVE);
+    server.controlEnabled = false;
+    await click("Retire start");
+    expect(screen.getByRole("alert")).toHaveTextContent(/control is disabled in this environment/);
+    expect(button("Retire start")).toBeDisabled();
+
+    server.controlEnabled = true;
+    server.status = { ...server.status, lifecycleStatus: "FAILED_RESTORE" };
+    await wait(15_100);
+    expect(button("Restore start")).toBeDisabled();
+    await click("Retire start");
+    expect(offered()).toEqual([]);
+  });
+
+  it("say when they cannot be read, and keep what is known", async () => {
+    server.listIsDown = true;
+    await open(LIVE);
+    const warning = () => panel().queryByText(/^The list of snapshots cannot be read\./);
+    expect(warning()).not.toHaveTextContent(/out of date/);
+    await save("start");
+    expect(warning()).toHaveTextContent(/may be out of date/);
+    expect(button("Restore start")).toBeEnabled();
+    server.listIsDown = false;
+    await wait(5_100);
+    expect(warning()).not.toBeInTheDocument();
   });
 });
 
@@ -426,6 +566,15 @@ describe("the snapshot and reset controls in Demo Mode (#210)", () => {
     await wait();
     expect(getDemoSession()).not.toBe(session);
     expect(shownPayment()).toBe("tx-1");
+  });
+
+  it("retire a snapshot after a question", async () => {
+    await open("tab=workbench&mode=demo");
+    await save("start");
+    await click("Retire start");
+    expect(confirm).toHaveBeenLastCalledWith('Retire snapshot "start"? It cannot be restored again.');
+    expect(panel().queryByText("start")).not.toBeInTheDocument();
+    expect(demoEngine.listSnapshots()).toEqual([]);
   });
 
   it("restore a snapshot from before a reset", async () => {

@@ -8,7 +8,12 @@ const RUN_CHECK_MS = 5_000;
 
 /** The active run, or why nobody can say which one it is. */
 export type SimulationRun =
-  | { id: string; bootId?: string }
+  | {
+      id: string;
+      bootId?: string;
+      /** How many snapshots the server holds at most, if it says so. */
+      snapshotLimit?: number;
+    }
   | {
       id?: undefined;
       unconfirmed: string;
@@ -35,7 +40,7 @@ function readRun(status: SimulationStatus | undefined, isError: boolean): Simula
       canReset: !status.draining,
     };
   }
-  return { id: status.activeRunId, bootId: status.bootId };
+  return { id: status.activeRunId, bootId: status.bootId, snapshotLimit: status.snapshots?.limit };
 }
 
 /** Whether a payment belongs to a run that is known not to be the active one. */

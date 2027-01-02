@@ -596,6 +596,13 @@ export function createFinSimApi(
           });
     },
 
+    /** All that this server process can restore, then the newest of earlier ones. */
+    listSnapshots(): Promise<SimulationSnapshot[]> {
+      return isDemo
+        ? wrapDemo(() => demoEngine.listSnapshots())
+        : requestJson<SimulationSnapshot[]>("/api/v1/simulations/snapshots", listOf(snapshotShape));
+    },
+
     captureSnapshot(name: string): Promise<SimulationSnapshot> {
       return isDemo
         ? wrapDemoChange(() => demoEngine.captureSnapshot(name))
@@ -612,6 +619,17 @@ export function createFinSimApi(
             `/api/v1/simulations/snapshots/${encodeURIComponent(snapshotId)}/restore`,
             transitionShape,
             { method: "POST" },
+          );
+    },
+
+    /** Ends a snapshot for every client. A repeated request succeeds too. */
+    retireSnapshot(snapshotId: string): Promise<void> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.retireSnapshot(snapshotId))
+        : requestJson<void>(
+            `/api/v1/simulations/snapshots/${encodeURIComponent(snapshotId)}`,
+            null,
+            { method: "DELETE" },
           );
     },
 

@@ -243,7 +243,8 @@ type SavedDemoState = Pick<
 >;
 
 /** They outlive a reset, as they do on the server, and end with the page. */
-const demoSnapshots = new Map<string, SavedDemoState>();
+const demoSnapshots = new Map<string, { document: SimulationSnapshot; saved: SavedDemoState }>();
+let demoSnapshotSeq = 1;
 const DEMO_BOOT_ID = "demo";
 
 export function resetDemoEngine(): void {
@@ -1801,22 +1802,33 @@ export const demoEngine = {
     expireDueHolds();
     const { accounts, faults, prngs, seq, faultSeq, holdSeq, virtualOffsetMs } = state;
     const holds = new Map(Array.from(state.holds).filter(([, hold]) => isOpenHold(hold)));
-    const snapshotId = `snap-${String(demoSnapshots.size + 1).padStart(4, "0")}`;
-    demoSnapshots.set(
-      snapshotId,
-      structuredClone({ accounts, faults, prngs, holds, seq, faultSeq, holdSeq, virtualOffsetMs }),
-    );
-    return {
-      snapshotId,
+    const document = {
+      snapshotId: `snap-${String(demoSnapshotSeq++).padStart(4, "0")}`,
       name: trimmedName,
       sourceRunId: state.session,
       bootId: DEMO_BOOT_ID,
       virtualTimestamp: new Date(virtualNowMs()).toISOString(),
+      restorable: true,
     };
+    demoSnapshots.set(document.snapshotId, {
+      document,
+      saved: structuredClone({ accounts, faults, prngs, holds, seq, faultSeq, holdSeq, virtualOffsetMs }),
+    });
+    return document;
+  },
+
+  listSnapshots(): SimulationSnapshot[] {
+    return Array.from(demoSnapshots.values(), ({ document }) => document).reverse();
+  },
+
+  retireSnapshot(snapshotId: string): void {
+    if (!demoSnapshots.delete(snapshotId)) {
+      throw new DemoApiError(404, "SNAPSHOT_NOT_FOUND", `Snapshot '${snapshotId}' not found.`);
+    }
   },
 
   restoreSnapshot(snapshotId: string): SimulationTransition {
-    const saved = demoSnapshots.get(snapshotId);
+    const saved = demoSnapshots.get(snapshotId)?.saved;
     if (!saved) {
       throw new DemoApiError(404, "SNAPSHOT_NOT_FOUND", `Snapshot '${snapshotId}' not found.`);
     }

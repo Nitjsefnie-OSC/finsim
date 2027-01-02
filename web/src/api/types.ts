@@ -263,6 +263,8 @@ export interface SimulationStatus {
   lifecycleStatus: SimulationLifecycleStatus;
   /** Whether the simulation takes no new work, because a snapshot, a restore or a reset waits for it. */
   draining: boolean;
+  /** What this server process holds. An older finsim-api does not say it. */
+  snapshots?: { retained: number; limit: number; oldestCreatedAt: string | null };
 }
 
 export interface SimulationSnapshot {
@@ -271,6 +273,8 @@ export interface SimulationSnapshot {
   sourceRunId: string;
   bootId: string;
   virtualTimestamp: string;
+  /** Whether the server process that answered can restore it. */
+  restorable: boolean;
 }
 
 /** The answer to a reset or a restore, which each start a new run. */

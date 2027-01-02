@@ -60,14 +60,16 @@ Before snapshots could be retired, the same 650 sessions left 651 clock images i
 
 ### Snapshots and reset in the Cockpit
 
-The clock in the header opens a panel with **Save Snapshot**, **Restore** and **Reset Simulation**, for a Live simulation and for Demo Mode.
+The clock in the header opens a panel with **Save Snapshot**, **Restore**, **Retire** and **Reset Simulation**, for a Live simulation and for Demo Mode.
 
 - **A restore or a reset moves every client.** The Cockpit asks first. Afterwards it closes the open payment and reads transfers, faults, the clock and card holds of the new run, as it does when another client starts one.
-- **The list holds what this tab saved.** The Cockpit does not read the server's list of snapshots yet, so a reload empties it. A Live snapshot that is not listed can be restored by its ID. A snapshot ends when the server restarts, and is then shown without **Restore**.
+- **The list is the server's.** It shows the snapshots that the running server can restore, whichever client saved them, and how many of its places they take. While the panel is open it is read every 5 seconds. When it cannot be read, the panel says so and keeps the last one. A snapshot can also be restored by its ID.
+- **History holds the snapshots of earlier boots.** They can't be restored and take no place, so they have no buttons. A list that was read before a restart moves there as soon as the status names the new boot.
+- **At the limit Save Snapshot is locked** until a snapshot is retired. **Retire** ends one for every client, after a question, and needs no active run. An older answer that arrives later does not bring it back.
 - **When the controls are locked.** All of them follow `finsim.simulation.control-enabled`, like the clock. Snapshots need an `ACTIVE` run. While the server reports a failed restore, a pending one or draining, the clock can be read but not advanced, and after a failed restore only the reset is offered. A status that cannot be read does not lock the clock.
 - **An answer that says nothing certain** (none at all, a gateway error such as `504`, or a success that cannot be read) is shown as a change that may have been applied. The Cockpit reads the status again and sends nothing twice.
 - **An unsettled transfer blocks a snapshot** with `409 RECONCILIATION_REQUIRED`. Resolve it first.
-- **Demo Mode follows the same rules in the browser.** A restore brings back balances, open card holds, fault rules with their random streams and the virtual clock, and starts a new session without payments. Institutions and networks stay. A snapshot ends with the page.
+- **Demo Mode follows the same rules in the browser.** A restore brings back balances, open card holds, fault rules with their random streams and the virtual clock, and starts a new session without payments. Institutions and networks stay. A snapshot ends with the page or when it is retired, and there is no limit on how many are kept.
 - **Cards lists the holds of the current run that were made in this tab.** A hold that a restore brings back still reserves its money, but is not listed there.
 
 ### Fault generator replay
