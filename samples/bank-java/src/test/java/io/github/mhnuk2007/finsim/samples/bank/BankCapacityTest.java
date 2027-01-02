@@ -125,6 +125,25 @@ class BankCapacityTest {
   }
 
   @Test
+  void aRefundMayUseTheKeyOfARefusedPaymentWhichThenConflicts() {
+    BankService bank = bank(2);
+    assertApplied(bank.applyLeg("tx-1-debit", debit("tx-1", "100.00")));
+    PaymentLegRequest payment = credit("tx-2", "10.00");
+    PaymentLegRequest refund = reversal("tx-1", "100.00");
+    assertFull(bank.applyLeg("key-shared", payment));
+
+    assertApplied(bank.applyLeg("key-shared", refund));
+    assertThat(bank.applyLeg("key-shared", payment).status()).isEqualTo(409);
+    assertThat(bank.applyLeg("key-shared", refund).status()).isEqualTo(200);
+
+    // The refused payment is still not applied, under this key or another one.
+    assertFull(bank.applyLeg("key-other", payment));
+    assertThat(bank.status("tx-2", Direction.CREDIT)).isEmpty();
+    assertBalance(bank, "1000.00");
+    assertUsage(bank, 2, 0, true);
+  }
+
+  @Test
   void aRejectionNeedsAPlaceAndIsRepeatedInAClosedLedger() {
     BankService bank = bank(2);
     PaymentLegRequest tooMuch = debit("tx-1", "5000.00");
@@ -184,6 +203,13 @@ class BankCapacityTest {
         ADJUSTMENT_KEY + ",tx-d-adj,CREDIT,NOPE,40.00,USD,-,AC01",
         ADJUSTMENT_KEY + ",tx-d-adj,CREDIT,ACC-1,40.00,GBP,-,AM03",
         ADJUSTMENT_KEY + ",tx-d-adj,CREDIT,ACC-1,40.00,USD,tx-d,MS03",
+        ADJUSTMENT_KEY + ",tx-d-adj,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
+        ADJUSTMENT_KEY + ",tx-d-rev,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
+        ADJUSTMENT_KEY + ",tx-other,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
+        "key-other,tx-d-adj,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
+        "tx-d-rev,tx-d-adj,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
+        // The adjustment key of a debit that this bank does not know, on a reversal of tx-d.
+        "finsim:adjustment:tx-x:reversal,tx-other,CREDIT,ACC-1,100.00,USD,tx-d,MS03",
         ADJUSTMENT_KEY + ",tx-other,CREDIT,ACC-1,40.00,USD,-,MS03",
         ADJUSTMENT_KEY + ",tx-other,DEBIT,ACC-1,40.00,USD,-,MS03",
         "key-other,tx-d-adj,CREDIT,ACC-1,40.00,USD,-,MS03",
@@ -223,13 +249,14 @@ class BankCapacityTest {
         assertUsage(bank, 3, 2, closed);
         assertBalance(bank, "801.00");
 
-        if (compensation) {
-          assertApplied(bank.applyLeg(ADJUSTMENT_KEY, credit("tx-d-adj", "40.00")));
-          assertBalance(bank, "841.00");
-        } else {
-          assertApplied(bank.applyLeg("tx-d-rev", reversal("tx-d", "100.00")));
-          assertBalance(bank, "901.00");
-        }
+        String refundKey = compensation ? ADJUSTMENT_KEY : "tx-d-rev";
+        PaymentLegRequest refund =
+            compensation ? credit("tx-d-adj", "40.00") : reversal("tx-d", "100.00");
+        Outcome refunded = bank.applyLeg(refundKey, refund);
+        assertApplied(refunded);
+        assertThat(bank.applyLeg(refundKey, refund)).isEqualTo(new Outcome(200, refunded.body()));
+        assertBalance(bank, compensation ? "841.00" : "901.00");
+        assertUsage(bank, 4, 1, closed);
         // The refused leg stays refused, and the other debit keeps its place.
         assertThat(bank.applyLeg(key, looksLikeIt).status()).isIn(409, 422);
         assertApplied(bank.applyLeg("tx-e-rev", reversal("tx-e", "100.00")));
