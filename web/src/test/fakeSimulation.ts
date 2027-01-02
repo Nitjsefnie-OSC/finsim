@@ -37,7 +37,11 @@ export class FakeSimulation {
   restoreFails = false;
   /** The requests that changed something, such as `POST /api/v1/transfers/tx-1/resolve`. */
   readonly changes: string[] = [];
-  readonly snapshots: SimulationSnapshot[] = [];
+  /** Every snapshot ever taken. Those of another boot cannot be restored. */
+  readonly snapshots: Omit<SimulationSnapshot, "restorable">[] = [];
+  readonly retired = new Set<string>();
+  snapshotLimit = 100;
+  listIsDown = false;
   private readonly transfers = new Map<string, TransferResponse>();
   private readonly held: { matches: RegExp; release: () => void; wait: Promise<void> }[] = [];
 
@@ -89,7 +93,7 @@ export class FakeSimulation {
     const request = `${method} ${pathname}`;
     if (method !== "GET") this.changes.push(request);
     const wait = this.held.find(({ matches }) => matches.test(request))?.wait;
-    const isControl = method === "POST" && /^\/api\/v1\/(clock|simulations)\//.test(pathname);
+    const isControl = method !== "GET" && /^\/api\/v1\/(clock|simulations)\//.test(pathname);
     const answer =
       isControl && !this.controlEnabled
         ? refuse(403, "SIMULATION_CONTROL_DISABLED", "Simulation control is disabled")
@@ -106,21 +110,49 @@ export class FakeSimulation {
     return { status: 200, json: { simulationRunId, lifecycleStatus, virtualNow: START, durationMs: 1 } };
   }
 
+  /** As the server lists them: those it can restore first, each part newest first. */
+  private listed(): SimulationSnapshot[] {
+    const all = this.snapshots
+      .filter(({ snapshotId }) => !this.retired.has(snapshotId))
+      .map((each) => ({ ...each, restorable: each.bootId === this.status.bootId }))
+      .reverse();
+    return [...all.filter((each) => each.restorable), ...all.filter((each) => !each.restorable)];
+  }
+
+  private retention() {
+    const retained = this.listed().filter(({ restorable }) => restorable).length;
+    return { retained, limit: this.snapshotLimit, oldestCreatedAt: retained > 0 ? START : null };
+  }
+
+  private retire(snapshotId: string): Answer {
+    if (!this.snapshots.some((each) => each.snapshotId === snapshotId)) {
+      return refuse(404, "SNAPSHOT_NOT_FOUND", `No snapshot ${snapshotId}`);
+    }
+    this.retired.add(snapshotId);
+    return { status: 204, json: undefined };
+  }
+
   private capture(name: string): Answer {
     const { activeRunId: sourceRunId, bootId } = this.status;
     const isUnsettled = [...this.transfers.values()].some(
       (transfer) => transfer.simulationRunId === sourceRunId && transfer.state === "UNKNOWN",
     );
     if (isUnsettled) return refuse(409, "RECONCILIATION_REQUIRED", "Resolve 1 unsettled transfer(s)");
+    if (this.retention().retained >= this.snapshotLimit) {
+      return refuse(409, "SNAPSHOT_LIMIT_REACHED", `The server holds ${this.snapshotLimit} snapshots`);
+    }
     const snapshotId = `snap-${this.snapshots.length + 1}`;
     const snapshot = { snapshotId, name, sourceRunId, bootId: bootId ?? "", virtualTimestamp: START };
     this.snapshots.push(snapshot);
-    return { status: 201, json: snapshot };
+    return { status: 201, json: { ...snapshot, restorable: true } };
   }
 
   private restore(snapshotId: string): Answer {
     const snapshot = this.snapshots.find((each) => each.snapshotId === snapshotId);
     if (!snapshot) return refuse(404, "SNAPSHOT_NOT_FOUND", `No snapshot ${snapshotId}`);
+    if (this.retired.has(snapshotId)) {
+      return refuse(410, "SNAPSHOT_RETIRED", `Snapshot ${snapshotId} was retired`);
+    }
     if (snapshot.bootId !== this.status.bootId) {
       return refuse(422, "SNAPSHOT_INCOMPATIBLE", "The snapshot is of an earlier boot");
     }
@@ -135,6 +167,8 @@ export class FakeSimulation {
     const ok = (json: unknown): Answer => ({ status: 200, json });
     const [, snapshotId] = /^POST \/api\/v1\/simulations\/snapshots\/([^/]+)\/restore$/.exec(request) ?? [];
     if (snapshotId) return this.restore(snapshotId);
+    const [, retiredId] = /^DELETE \/api\/v1\/simulations\/snapshots\/([^/]+)$/.exec(request) ?? [];
+    if (retiredId) return this.retire(retiredId);
     const [, transactionId, action] = /^\w+ \/api\/v1\/transfers\/([^/]+)\/?(\w*)$/.exec(request) ?? [];
     if (transactionId) {
       const transfer = this.transfers.get(transactionId);
@@ -152,7 +186,9 @@ export class FakeSimulation {
       case "GET /actuator/health":
         return ok({ status: "UP" });
       case "GET /api/v1/simulations/status":
-        return this.statusIsDown ? { status: 503, json: {} } : ok(this.status);
+        return this.statusIsDown ? { status: 503, json: {} } : ok({ ...this.status, snapshots: this.retention() });
+      case "GET /api/v1/simulations/snapshots":
+        return this.listIsDown ? { status: 503, json: {} } : ok(this.listed());
       case "POST /api/v1/simulations/reset":
         return this.transition();
       case "POST /api/v1/simulations/snapshots":

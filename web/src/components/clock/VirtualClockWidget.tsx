@@ -111,6 +111,7 @@ export function VirtualClockWidget({
   };
 
   const simulation = useSimulationControls({
+    isOpen,
     isCurrentScope,
     clockKey,
     onDemoRestored,
@@ -393,6 +394,8 @@ export function VirtualClockWidget({
             mode={mode}
             server={apiBaseUrl || "the Live API of this site"}
             snapshots={simulation.snapshots}
+            isListUnread={simulation.isListUnread}
+            limit={run?.id === undefined ? undefined : run.snapshotLimit}
             bootId={run?.id === undefined ? undefined : run.bootId}
             name={simulation.name}
             onNameChange={simulation.setName}
@@ -400,9 +403,11 @@ export function VirtualClockWidget({
             onPastedIdChange={simulation.setPastedId}
             problem={mode === "live" && run && run.id === undefined ? run.unconfirmed : undefined}
             canUseSnapshots={canMutate && isRunActive}
+            canRetire={canMutate}
             canReset={canMutate && (isRunActive || (run?.id === undefined && run?.canReset === true))}
             onSave={simulation.save}
             onRestore={simulation.restore}
+            onRetire={simulation.retire}
             onReset={() => (mode === "demo" ? onResetDemo?.() : simulation.reset())}
           />
         </div>

@@ -1,17 +1,10 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { FakeSimulation } from "../src/test/fakeSimulation";
+import { connect } from "./fixtures";
 
 const CHANGES = { reset: "Reset Simulation", restore: "Restore start" };
 const HISTORY = { name: "Payment of another simulation run" };
-
-async function connect(page: Page, server: FakeSimulation) {
-  await page.route(/\/(api|actuator)\//, async (route) => {
-    const request = route.request();
-    const { status, json } = await server.answer(request.method(), request.url(), request.postData());
-    await route.fulfill({ status, json });
-  });
-}
 
 const resolveButton = (page: Page) => page.getByRole("button", { name: "Resolve Transfer" });
 const shownPayment = (page: Page) => new URL(page.url()).searchParams.get("tx");

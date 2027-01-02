@@ -118,6 +118,18 @@ describe("Demo snapshots (#210)", () => {
     expect(pay().transactionId).toBe("tx-00002");
   });
 
+  it("are listed newest first, and never come back or share an ID once retired", () => {
+    const [first, second] = [save(), save()];
+    const listed = () => demoEngine.listSnapshots().map(({ snapshotId }) => snapshotId);
+    expect(listed().slice(0, 2)).toEqual([second, first]);
+    demoEngine.retireSnapshot(first);
+    expect(() => demoEngine.restoreSnapshot(first)).toThrow(/not found/);
+    expect(() => demoEngine.retireSnapshot(first)).toThrow(/not found/);
+    const third = save();
+    expect(third).not.toBe(second);
+    expect(listed().slice(0, 2)).toEqual([third, second]);
+  });
+
   it("are refused while a payment is unsettled, without a name and by an unknown ID", () => {
     expect(() => demoEngine.captureSnapshot("  ")).toThrow(/1 to 128 characters/);
     expect(() => demoEngine.captureSnapshot("n".repeat(129))).toThrow(/1 to 128 characters/);

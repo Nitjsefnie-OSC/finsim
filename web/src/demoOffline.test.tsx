@@ -144,6 +144,7 @@ let fresh: ReturnType<typeof demoState>;
 beforeEach(() => {
   vi.useFakeTimers();
   resetDemoEngine();
+  for (const { snapshotId } of demoEngine.listSnapshots()) demoEngine.retireSnapshot(snapshotId);
   window.localStorage.clear();
   fresh = demoState();
   vi.spyOn(window, "confirm").mockReturnValue(true);

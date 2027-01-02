@@ -1,4 +1,4 @@
-import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiClientError } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
@@ -13,14 +13,19 @@ export interface RequestScope {
   clockKey: QueryKey;
 }
 
+/** An open panel shows what another client saved or retired after this time at most. */
+const LIST_CHECK_MS = 5_000;
+
 interface SimulationControlsOptions extends RequestScope {
+  /** Whether the list of snapshots is on show, so that it has to be read. */
+  isOpen: boolean;
   /** Runs right after the Demo engine took over a snapshot, before another change can report to a view. */
   onDemoRestored?: () => void;
   onStart: () => void;
   onFailure: (error: unknown, message: string, sentIn: RequestScope | undefined) => Promise<void>;
 }
 
-/** One saved in this tab, or one known by its ID alone, which then stands for its name. */
+/** One of the list, or one known by its ID alone, which then stands for its name. */
 export type RestorableSnapshot = Pick<SimulationSnapshot, "snapshotId" | "name">;
 
 /** The server errors that finsim-api documents for these requests. Any other can come from a gateway before it. */
@@ -39,10 +44,11 @@ const NO_INPUTS = { name: "", pastedId: "" };
 type Inputs = typeof NO_INPUTS;
 
 /**
- * Saves and restores snapshots and resets a Live simulation. The API has no list of snapshots, so this keeps
- * those saved in this tab, by server. It belongs into a component that outlives the panel.
+ * Lists, saves, restores and retires snapshots and resets a Live simulation. It belongs into a component that
+ * outlives the panel.
  */
 export function useSimulationControls({
+  isOpen,
   isCurrentScope,
   clockKey,
   onDemoRestored,
@@ -53,7 +59,6 @@ export function useSimulationControls({
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const connection = mode === "demo" ? "demo" : `live ${apiBaseUrl}`;
-  const [saved, setSaved] = useState<{ connection: string; snapshot: SimulationSnapshot }[]>([]);
   const [inputs, setInputs] = useState<Record<string, Inputs>>({});
   const changeInput = (of: string, input: keyof Inputs, change: (current: string) => string) =>
     setInputs((all) => {
@@ -65,21 +70,42 @@ export function useSimulationControls({
     connectionRef.current = connection;
   }, [connection]);
 
+  const snapshotsKey: QueryKey = ["simulation-snapshots", mode, apiBaseUrl];
+  const snapshotsQuery = useQuery({
+    queryKey: snapshotsKey,
+    queryFn: () => api.listSnapshots(),
+    enabled: isOpen,
+    refetchInterval: mode === "live" ? LIST_CHECK_MS : false,
+    // Offline, a read has to fail; one that waits for the connection would leave the last list standing.
+    networkMode: "always",
+  });
+  /** A list that was asked for before the change must not undo it here. */
+  const changeList = async (
+    of: QueryKey,
+    change: (list: SimulationSnapshot[] | undefined) => SimulationSnapshot[] | undefined,
+  ) => {
+    await queryClient.cancelQueries({ queryKey: of });
+    queryClient.setQueryData<SimulationSnapshot[]>(of, change);
+  };
+
   const scope = {
     networkMode: mutationNetworkMode(mode),
     onMutate: () => {
       onStart();
       const statusKey: QueryKey = ["simulation-status", mode, apiBaseUrl];
       const runId = queryClient.getQueryData<SimulationStatus>(statusKey)?.activeRunId;
-      return { isCurrentScope, clockKey, connection, statusKey, runId, onDemoRestored };
+      return { isCurrentScope, clockKey, connection, snapshotsKey, statusKey, runId, onDemoRestored };
     },
   };
 
   const saveMutation = useMutation({
     ...scope,
     mutationFn: (snapshotName: string) => api.captureSnapshot(snapshotName),
-    onSuccess: (snapshot, snapshotName, context) => {
-      setSaved((all) => [{ connection: context.connection, snapshot }, ...all]);
+    onSuccess: async (snapshot, snapshotName, context) => {
+      await changeList(context.snapshotsKey, (list = []) => [
+        snapshot,
+        ...list.filter(({ snapshotId }) => snapshotId !== snapshot.snapshotId),
+      ]);
       changeInput(context.connection, "name", (current) =>
         current.trim() === snapshotName ? "" : current,
       );
@@ -89,6 +115,25 @@ export function useSimulationControls({
     },
     onError: (error, _name, context) =>
       onFailure(error, describeFailure("save the snapshot", error), context),
+    onSettled: (_snapshot, _error, _name, context) => {
+      void queryClient.invalidateQueries({ queryKey: context?.snapshotsKey });
+    },
+  });
+
+  const retireMutation = useMutation({
+    ...scope,
+    mutationFn: (snapshot: SimulationSnapshot) => api.retireSnapshot(snapshot.snapshotId),
+    onSuccess: async (_answer, { snapshotId, name }, context) => {
+      await changeList(context.snapshotsKey, (list) =>
+        list?.filter((each) => each.snapshotId !== snapshotId),
+      );
+      if (context.isCurrentScope()) showToast(`Retired snapshot "${name}"`, "info");
+    },
+    onError: (error, { name }, context) =>
+      onFailure(error, describeFailure(`retire "${name}"`, error), context),
+    onSettled: (_answer, _error, _snapshot, context) => {
+      void queryClient.invalidateQueries({ queryKey: context?.snapshotsKey });
+    },
   });
 
   /** Starts a new run: from the snapshot, or from the baseline without one. */
@@ -135,16 +180,19 @@ export function useSimulationControls({
       ),
     onSettled: (_transition, _error, _snapshot, context) => {
       void queryClient.invalidateQueries({ queryKey: context?.statusKey });
+      // A refused restore can mean that the snapshot was retired or that the server restarted.
+      void queryClient.invalidateQueries({ queryKey: context?.snapshotsKey });
     },
   });
 
   const { name, pastedId } = inputs[connection] ?? NO_INPUTS;
-  const isPending = [saveMutation, startRunMutation].some(
+  const isPending = [saveMutation, retireMutation, startRunMutation].some(
     (mutation) => mutation.isPending && mutation.context?.connection === connection,
   );
 
   return {
-    snapshots: saved.filter((each) => each.connection === connection).map(({ snapshot }) => snapshot),
+    snapshots: snapshotsQuery.data ?? [],
+    isListUnread: snapshotsQuery.isError,
     name,
     setName: (value: string) => changeInput(connection, "name", () => value),
     pastedId,
@@ -152,6 +200,7 @@ export function useSimulationControls({
     isPending,
     save: () => saveMutation.mutate(name.trim()),
     restore: (snapshot: RestorableSnapshot) => startRunMutation.mutate(snapshot),
+    retire: (snapshot: SimulationSnapshot) => retireMutation.mutate(snapshot),
     reset: () => startRunMutation.mutate(null),
   };
 }
