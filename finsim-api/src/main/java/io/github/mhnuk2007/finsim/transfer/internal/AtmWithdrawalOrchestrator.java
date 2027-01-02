@@ -332,7 +332,7 @@ public class AtmWithdrawalOrchestrator {
         transfer.markUnknown(
             "debit_source",
             PendingAction.NONE,
-            false,
+            debitOutcome.needsReview(),
             debitOutcome.errorMessage(),
             clock.instant());
         persistTransfer(
@@ -743,7 +743,7 @@ public class AtmWithdrawalOrchestrator {
         transfer.markUnknown(
             "atm_dispense",
             PendingAction.QUERY_DISPENSE,
-            false,
+            outcome.needsReview(),
             outcome.errorMessage(),
             clock.instant());
         persistUnknownDispense(transfer, withdrawal);
@@ -1112,7 +1112,7 @@ public class AtmWithdrawalOrchestrator {
       case TIMED_OUT -> {
         if (prev == TransferState.UNKNOWN) {
           transfer.updateResolutionStatus(
-              PendingAction.COMPENSATE_UNFULFILLED, false, clock.instant());
+              PendingAction.COMPENSATE_UNFULFILLED, outcome.needsReview(), clock.instant());
           transfer.recordStage(
               "compensate_unfulfilled",
               StageOutcome.UNKNOWN,
@@ -1122,7 +1122,7 @@ public class AtmWithdrawalOrchestrator {
           transfer.markUnknown(
               "compensate_unfulfilled",
               PendingAction.COMPENSATE_UNFULFILLED,
-              false,
+              outcome.needsReview(),
               "Compensating credit timed out: " + outcome.errorMessage(),
               clock.instant());
         }

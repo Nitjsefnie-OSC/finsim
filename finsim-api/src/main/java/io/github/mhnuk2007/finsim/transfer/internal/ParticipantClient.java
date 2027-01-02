@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.Emitter;
@@ -124,6 +125,8 @@ public class ParticipantClient {
     this.internalHosts = IpAddressSupport.normalizeHosts(internalHosts);
   }
 
+  static final String IDEMPOTENCY_CONFLICT = ApiErrorCode.IDEMPOTENCY_CONFLICT.code();
+
   public enum CallStatus {
     COMPLETED,
     REJECTED,
@@ -172,6 +175,17 @@ public class ParticipantClient {
 
     public static PaymentCallOutcome timedOut(String message) {
       return new PaymentCallOutcome(CallStatus.TIMED_OUT, null, null, message);
+    }
+
+    /** The participant knows the key with another request, and may have applied that one. */
+    public static PaymentCallOutcome conflict(String message) {
+      return new PaymentCallOutcome(
+          CallStatus.TIMED_OUT, IDEMPOTENCY_CONFLICT, null, conflictDetails(message));
+    }
+
+    /** Whether the outcome is open because of a conflict, which repeating the call won't end. */
+    boolean needsReview() {
+      return status == CallStatus.TIMED_OUT && IDEMPOTENCY_CONFLICT.equals(reasonCode);
     }
   }
 
@@ -293,6 +307,21 @@ public class ParticipantClient {
     public static AtmCallOutcome timedOut(String message) {
       return new AtmCallOutcome(AtmCallStatus.TIMED_OUT, null, null, message);
     }
+
+    /** See {@link PaymentCallOutcome#conflict}. */
+    public static AtmCallOutcome conflict(String message) {
+      return new AtmCallOutcome(
+          AtmCallStatus.TIMED_OUT, null, IDEMPOTENCY_CONFLICT, conflictDetails(message));
+    }
+
+    boolean needsReview() {
+      return status == AtmCallStatus.TIMED_OUT && IDEMPOTENCY_CONFLICT.equals(reasonCode);
+    }
+  }
+
+  private static String conflictDetails(String message) {
+    return "The participant knows this Idempotency-Key with another request, which does not tell whether it was applied: "
+        + message;
   }
 
   /**
@@ -345,8 +374,11 @@ public class ParticipantClient {
           return PaymentCallOutcome.timedOut(
               "Invalid participant error body for HTTP " + statusCode);
         }
-        return PaymentCallOutcome.rejected(error.code(), error.message())
-            .from(ex.getResponseHeaders());
+        PaymentCallOutcome outcome =
+            statusCode == 409 && IDEMPOTENCY_CONFLICT.equals(error.code())
+                ? PaymentCallOutcome.conflict(error.message())
+                : PaymentCallOutcome.rejected(error.code(), error.message());
+        return outcome.from(ex.getResponseHeaders());
       }
       // Includes rejected 3xx redirects: an uncertain outcome, never a confirmed one.
       return PaymentCallOutcome.timedOut(
@@ -563,7 +595,9 @@ public class ParticipantClient {
           ParticipantErrorPayload error = ex.getResponseBodyAs(ParticipantErrorPayload.class);
           String code = error != null && error.code() != null ? error.code() : "ATM_HARDWARE_FAULT";
           String message = error != null ? error.message() : ex.getMessage();
-          return AtmCallOutcome.rejected(code, message);
+          return statusCode == 409 && IDEMPOTENCY_CONFLICT.equals(code)
+              ? AtmCallOutcome.conflict(message)
+              : AtmCallOutcome.rejected(code, message);
         } catch (Exception ignored) {
           return AtmCallOutcome.rejected("ATM_HARDWARE_FAULT", ex.getResponseBodyAsString());
         }

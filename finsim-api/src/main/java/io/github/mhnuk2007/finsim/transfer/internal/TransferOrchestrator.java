@@ -342,7 +342,7 @@ public class TransferOrchestrator {
         transfer.markUnknown(
             "debit_source",
             PendingAction.NONE,
-            false,
+            debitOutcome.needsReview(),
             debitOutcome.errorMessage(),
             clock.instant());
         persistTransfer(
@@ -408,7 +408,7 @@ public class TransferOrchestrator {
         transfer.markUnknown(
             "credit_destination",
             PendingAction.RETRY_CREDIT,
-            false,
+            creditOutcome.needsReview(),
             creditOutcome.errorMessage(),
             clock.instant());
         persistTransfer(
@@ -698,7 +698,8 @@ public class TransferOrchestrator {
           return transfer;
         }
         case TIMED_OUT -> {
-          transfer.updateResolutionStatus(PendingAction.RETRY_CREDIT, false, clock.instant());
+          transfer.updateResolutionStatus(
+              PendingAction.RETRY_CREDIT, creditOutcome.needsReview(), clock.instant());
           transfer.recordStage(
               "resolve_credit",
               StageOutcome.UNKNOWN,
@@ -834,6 +835,19 @@ public class TransferOrchestrator {
       return transfer;
     }
 
+    if (ParticipantClient.IDEMPOTENCY_CONFLICT.equals(destReason)) {
+      // Earlier versions took a conflict for a rejection. Nothing was paid back yet, so the
+      // destination decides again.
+      transfer.updateResolutionStatus(PendingAction.RETRY_CREDIT, true, clock.instant());
+      transfer.recordStage(
+          "query_reversal",
+          StageOutcome.UNKNOWN,
+          "An idempotency conflict does not justify the reversal; asking the destination again",
+          clock.instant());
+      persistTransfer(transfer);
+      return resolveTracked(transfer);
+    }
+
     return executeReversal(transfer, fromInst, destReason);
   }
 
@@ -879,8 +893,9 @@ public class TransferOrchestrator {
       }
       case TIMED_OUT -> {
         // Reversal call timed out: stays UNKNOWN with pendingAction: REVERSE_DEBIT,
-        // needsManualReview: false
-        transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, false, clock.instant());
+        // needsManualReview: false, or true after an idempotency conflict
+        transfer.updateResolutionStatus(
+            PendingAction.REVERSE_DEBIT, revOutcome.needsReview(), clock.instant());
         transfer.recordStage(
             "resolve_reversal",
             StageOutcome.UNKNOWN,

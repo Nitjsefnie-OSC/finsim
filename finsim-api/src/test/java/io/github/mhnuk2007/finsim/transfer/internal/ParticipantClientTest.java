@@ -11,6 +11,9 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.mhnuk2007.finsim.core.Emitter;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallOutcome;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallStatus;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispenseRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.CallStatus;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
@@ -143,6 +146,34 @@ class ParticipantClientTest {
 
     assertThat(outcome.status()).isEqualTo(CallStatus.REJECTED);
     assertThat(outcome.reasonCode()).isEqualTo("AC01");
+    mockServer.verify();
+  }
+
+  @Test
+  void aConflictDoesNotTellWhetherTheRequestWasApplied() {
+    for (String path : List.of("payments", "atm/dispenses")) {
+      mockServer
+          .expect(requestTo("http://localhost:9001/finsim/v1/" + path))
+          .andRespond(
+              withStatus(HttpStatus.CONFLICT)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .body("{\"code\": \"IDEMPOTENCY_CONFLICT\", \"message\": \"Other request\"}"));
+    }
+
+    PaymentCallOutcome leg =
+        client.applyLeg("http://localhost:9001", "idemp-key-409", leg("tx-409"));
+    AtmCallOutcome dispense =
+        client.dispenseCash(
+            "http://localhost:9001",
+            "idemp-key-409",
+            new AtmDispenseRequestPayload(
+                "tx-409", "atm-1", new MoneyPayload("10.00", "USD"), "REF-409", "SYNTHETIC"));
+
+    assertThat(leg.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(leg.needsReview()).isTrue();
+    assertThat(leg.errorMessage()).contains("Other request");
+    assertThat(dispense.status()).isEqualTo(AtmCallStatus.TIMED_OUT);
+    assertThat(dispense.needsReview()).isTrue();
     mockServer.verify();
   }
 
