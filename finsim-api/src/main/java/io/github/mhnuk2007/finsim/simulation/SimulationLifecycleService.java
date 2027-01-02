@@ -59,7 +59,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,7 +71,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -175,7 +176,8 @@ public class SimulationLifecycleService {
   private final TransactionTemplate transactionTemplate;
   private final ObjectMapper objectMapper;
   // At most properties.maxSnapshots(). An image leaves with its retirement or with the boot.
-  private final Map<String, HeldSnapshot> heldSnapshots = new ConcurrentHashMap<>();
+  // Never changed in place: a change publishes a new map, so that one read sees one state.
+  private volatile Map<String, HeldSnapshot> heldSnapshots = Map.of();
   // A snapshot is a row and an image. Held while both change, and while both are read, so that
   // nobody sees one without the other. Taken before a database connection, never after.
   private final ReentrantLock snapshotLock = new ReentrantLock();
@@ -267,7 +269,7 @@ public class SimulationLifecycleService {
       if (freshRunId == null) {
         throw new IllegalStateException("Startup simulation initialization returned null runId.");
       }
-      heldSnapshots.clear();
+      changeHeldSnapshots(Map::clear);
       virtualClock.reset(baselineTime);
       faultService.evaluator().resetAll();
       coordinator.initializeState(freshRunId, SimulationLifecycleState.ACTIVE);
@@ -372,14 +374,24 @@ public class SimulationLifecycleService {
             if (persisted == null) {
               throw new IllegalStateException("Snapshot persistence returned null.");
             }
-            heldSnapshots.put(
-                persisted.getSnapshotId(),
-                new HeldSnapshot(clockSnapshot, persisted.getCreatedAt()));
+            HeldSnapshot image = new HeldSnapshot(clockSnapshot, persisted.getCreatedAt());
+            changeHeldSnapshots(held -> held.put(persisted.getSnapshotId(), image));
             return toSummary(persisted);
           } finally {
             snapshotLock.unlock();
           }
         });
+  }
+
+  private void changeHeldSnapshots(Consumer<Map<String, HeldSnapshot>> change) {
+    snapshotLock.lock();
+    try {
+      Map<String, HeldSnapshot> next = new HashMap<>(heldSnapshots);
+      change.accept(next);
+      heldSnapshots = Map.copyOf(next);
+    } finally {
+      snapshotLock.unlock();
+    }
   }
 
   private void requireFreeSnapshotPlace() {
@@ -395,7 +407,7 @@ public class SimulationLifecycleService {
   public List<SimulationSnapshotSummary> listSnapshots() {
     snapshotLock.lock();
     try {
-      Set<String> held = Set.copyOf(heldSnapshots.keySet());
+      Set<String> held = heldSnapshots.keySet();
       List<SimulationSnapshotSummary> snapshots =
           new ArrayList<>(snapshotRepository.findRestorable(held));
       int left = properties.maxSnapshots() - snapshots.size();
@@ -423,7 +435,7 @@ public class SimulationLifecycleService {
       if (found == null || found == 0) {
         throw new SnapshotNotFoundException(trimmedId);
       }
-      heldSnapshots.remove(trimmedId);
+      changeHeldSnapshots(held -> held.remove(trimmedId));
     } finally {
       snapshotLock.unlock();
     }
@@ -668,9 +680,9 @@ public class SimulationLifecycleService {
 
   public SimulationStatusResponse status() {
     SimulationCoordinator.Status status = coordinator.status();
-    // One copy for the number and the oldest. Without the lock: the status must not wait for the
+    // Read once for the number and the oldest. Without the lock: the status must not wait for the
     // database.
-    List<HeldSnapshot> held = List.copyOf(heldSnapshots.values());
+    Collection<HeldSnapshot> held = heldSnapshots.values();
     return new SimulationStatusResponse(
         status.activeRunId(),
         status.lifecycleState(),
