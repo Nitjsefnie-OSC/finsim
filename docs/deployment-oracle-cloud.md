@@ -340,4 +340,4 @@ The API begins a new run, as after any restart. The database brings history back
 | Transfers that were `UNKNOWN` | Check the trace and reconcile the original participant records. Do not call Resolve against a bank that lost its history. For bank transfers with a saved [store ID](contract-v1.md#store-id), a missing debit with a changed, absent or invalid ID leaves the transfer `UNKNOWN` for manual review. The same holds for a bank that has never supplied an ID, since the run of the transfer has ended. |
 | Sample banks and ATM | Start with their fixtures. A bank of your own keeps what it stores itself |
 
-Review the [restore drill results](restore-drill.md) and [recovery checks](restore-drill.md#before-resuming-payments) before resuming payments. [#563](https://github.com/mhnuk2007/finsim/issues/563) tracks the remaining continuity checks.
+Review the [restore drill results](restore-drill.md) and [recovery checks](restore-drill.md#before-resuming-payments) before resuming payments.
