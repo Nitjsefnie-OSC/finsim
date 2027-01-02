@@ -62,12 +62,13 @@ Idempotency only works as long as the bank remembers every key. So it forgets no
 - Each stored key takes one place, a rejected payment too. A completed debit takes a second one, which its refund uses later.
 - The first payment without room **closes** the ledger. From then on each unknown key gets `422 MS03`, also a smaller payment that would still fit. Otherwise a key that was refused for one payment could be taken for another.
 - Known keys still get their first answer, or `409` with another payload. The refund of a completed debit still has its place.
+- That refund is the one exception for a refused key. The bank takes it under any key that it has not stored, and the key then belongs to the refund: the payment that was refused under it gets `409 IDEMPOTENCY_CONFLICT` instead of `MS03`, and is still never applied. FinSim gives each operation its own key, so its requests do not meet this.
 - Only a restart opens the bank again. It is a new ledger with a new store ID and the opening balances. Finish open payments first: after the restart FinSim leaves them `UNKNOWN` with `needsManualReview`.
 
 | | Rejected payment, such as `AM04` | Refused for lack of room |
 |---|---|---|
 | Stored | The key and the answer, and the leg unless its ID was taken | Nothing |
-| Same key again | Same answer, or `409` with another payload | `422 MS03` again |
+| Same key again | Same answer, or `409` with another payload | `422 MS03` again, or `409` if a refund has used the key since |
 | Status query | `REJECTED` with its code | `404 LEG_NOT_FOUND` |
 
 Neither moves money later. FinSim treats both as a definitive rejection: when a full bank refuses a credit, the sender gets the debit back.
@@ -89,11 +90,11 @@ An empty bank takes 13.7 MiB. All three ran with `-Xmx128m` too, and a payment t
 A completed debit `D` has room for one refund, in a closed ledger too:
 
 - a **reversal** ([ADR 0001](../../docs/adr/0001-resolving-unknown-transfers.md#the-reversal)): `reversalOf` is `D`, and account, currency and amount are those of the debit, or
-- the **compensation** of an ATM withdrawal ([ADR 0002](../../docs/adr/0002-atm-participant-and-partial-dispense.md#4-compensating-credit-reversalof--null-vs-ms03)): transaction ID `D-adj`, key `finsim:adjustment:D:reversal`, same account and currency, and at most the amount of the debit.
+- the **compensation** of an ATM withdrawal ([ADR 0002](../../docs/adr/0002-atm-participant-and-partial-dispense.md#4-compensating-credit-reversalof--null-vs-ms03)): transaction ID `D-adj`, key `finsim:adjustment:D:reversal`, no `reversalOf`, same account and currency, and at most the amount of the debit.
 
 The names of that refund are protected, so that nothing else uses them up:
 
-- While `D` waits for its refund, a payment that has `D` in `reversalOf`, the key `D-rev` or the adjustment key, or that is a credit with the ID `D-rev` or `D-adj`, has to be that refund. If not, it gets a `422` and **nothing is stored**, so the real refund can still use its key and ID.
+- While `D` waits for its refund, a payment that has `D` in `reversalOf`, the key `D-rev` or the adjustment key, or that is a credit with the ID `D-rev` or `D-adj`, has to be that refund. If not, it gets a `422` and **nothing is stored**, so the real refund can still use its key and ID. A reversal cannot use the ID or the key of a compensation, also not for the whole amount.
 - After the refund, each of these names gives `DUPL`. A closed ledger knows only its stored keys, so a new key gives `MS03` there.
 - A reversal or an adjustment key whose debit this bank does not know gives `MS03`. An ID or a key that only ends in `-rev` or `-adj` proves nothing, so that payment is an ordinary one.
 - A debit whose refund names are in use already is rejected with `DUPL` before money moves, since it could not be refunded.

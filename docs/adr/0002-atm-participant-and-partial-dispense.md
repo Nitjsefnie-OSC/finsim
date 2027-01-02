@@ -77,7 +77,7 @@ When physical confirmation establishes `unfulfilledAmount > 0` (`PARTIALLY_DISPE
   - `Idempotency-Key`: `finsim:adjustment:<transactionId>:reversal` (`<= 87` chars for `transactionId <= 60`, safely within the 8–128 char contract limit)
   - `money`: `{ "amount": unfulfilledAmount, "currency": currency }`
 - Setting `reversalOf = null` avoids violating the exact-amount `MS03` check in `05-reversal.hurl` and keeps all existing sample banks compatible without requiring bank-level contract changes.
-- The Java sample bank is bounded and keeps [room for this credit](0001-resolving-unknown-transfers.md#full-stores). It takes it only with this ID and key, for the account and currency of the debit, and for at most its amount.
+- The Java sample bank is bounded and keeps [room for this credit](0001-resolving-unknown-transfers.md#full-stores). It takes it only with this ID and key and without `reversalOf`, for the account and currency of the debit, and for at most its amount.
 
 **Failure handling on the compensating `CREDIT` leg:**
 

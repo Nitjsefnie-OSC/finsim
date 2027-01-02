@@ -63,7 +63,7 @@ Every error body is `{"code": "...", "message": "..."}`.
 6. **Synthetic only.** Requests without `"provenance": "SYNTHETIC"` are rejected with `400 INVALID_REQUEST`.
 7. **Money is a decimal string** such as `"100.00"`, with up to 8 decimal places. Never a floating-point number.
 8. **Store ID (optional).** A bank that sends `FinSim-Store-Id` sends the same valid ID on every reply ([Store ID](../../docs/contract-v1.md#store-id)). Only `finsim verify` checks this, not the Hurl files.
-9. **Full store (optional).** A bank with a bounded store may refuse a new leg with `422 MS03` and keep no record of it. It must never apply that leg later, whatever is sent under its key, and must still answer known keys and take the refund of each completed debit. The status query for a refused leg is `404 LEG_NOT_FOUND` ([ADR 0001](../../docs/adr/0001-resolving-unknown-transfers.md#full-stores)). The suite does not fill a bank; the Java sample tests this itself.
+9. **Full store (optional).** A bank with a bounded store may refuse a new leg with `422 MS03` and keep no record of it. It must never apply that leg later, whatever is sent under its key, and must still answer known keys and take the refund of each completed debit. A valid refund may come under a key that was refused. The bank then stores the key for the refund, and the refused leg gets `409 IDEMPOTENCY_CONFLICT` from then on. The status query for a refused leg is `404 LEG_NOT_FOUND` ([ADR 0001](../../docs/adr/0001-resolving-unknown-transfers.md#full-stores)). The suite does not fill a bank; the Java sample tests this itself.
 
 ## Files
 

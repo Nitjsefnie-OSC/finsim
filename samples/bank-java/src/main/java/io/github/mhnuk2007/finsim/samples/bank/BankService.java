@@ -181,7 +181,8 @@ public class BankService {
 
   /**
    * Whether the ledger has room. A debit that moves money needs a second place for its refund. The
-   * first refusal closes the ledger, so that no later request with the same key is taken.
+   * first refusal closes the ledger, so that no later payment with the same key is taken. Only the
+   * refund of a completed debit may use a refused key, which then belongs to that refund.
    */
   private boolean admit(int places) {
     closed |= byIdempotencyKey.size() + refundableDebits + places > props.maxLedgerEntries();
@@ -229,12 +230,16 @@ public class BankService {
       return false;
     }
     int difference = new BigDecimal(r.money().amount()).compareTo(debit.amount());
-    if (r.reversalOf() != null) {
-      return r.reversalOf().equals(debitId) && difference == 0;
+    String adjustmentId = debitId + "-adj";
+    if (r.transactionId().equals(adjustmentId)
+        || ADJUSTMENT_KEY.matcher(idempotencyKey).matches()) {
+      // One name of a compensation is enough to ask for all of it, so no reversal can use it up.
+      return r.reversalOf() == null
+          && r.transactionId().equals(adjustmentId)
+          && idempotencyKey.equals(adjustmentKey(debitId))
+          && difference <= 0;
     }
-    return r.transactionId().equals(debitId + "-adj")
-        && idempotencyKey.equals(adjustmentKey(debitId))
-        && difference <= 0;
+    return debitId.equals(r.reversalOf()) && difference == 0;
   }
 
   /** Looks only: what keeps a new leg from being applied, or null. */
