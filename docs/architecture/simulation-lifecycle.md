@@ -39,8 +39,8 @@ Everything else, such as runs, journals, traces, the captured state of a snapsho
 
 - Its clock image and its place are released. The row stays with `retired_at`, and runs, journals and traces do not change.
 - A later restore gets `410 SNAPSHOT_RETIRED`. A restore that has already begun finishes.
-- After a restart of the API every earlier snapshot is listed with `restorable: false` and takes no place.
-
+- After a restart of the API an earlier snapshot has `restorable: false` and takes no place.
+- The list has at most `max-snapshots` entries: first all that this boot can restore, then the newest of the earlier ones. The database keeps every row, so it can hold more snapshots than the list shows. Retiring a listed one makes room for the next older.
 - A capture or a restore that fails takes no place and releases none.
 
 To tell the states apart: `restorable: true` in the list, `restorable: false` for an earlier boot (a restore gets `422 SNAPSHOT_INCOMPATIBLE`), not in the list but `410 SNAPSHOT_RETIRED` once retired, and `422 SNAPSHOT_INTEGRITY_FAILED` when the stored state no longer matches its checksum. Only a restore reads that state, so the list does not show the last one.

@@ -14,7 +14,10 @@ import org.springframework.stereotype.Repository;
 public interface SimulationSnapshotRepository
     extends JpaRepository<SimulationSnapshotEntity, String> {
 
-  /** The given snapshots, newest first. The payload, which can be large, is not read. */
+  /**
+   * The given snapshots, newest first, equal times by their IDs. The payload, which can be large,
+   * is not read.
+   */
   @Query(
       """
       SELECT new io.github.mhnuk2007.finsim.simulation.SimulationDtos$SimulationSnapshotSummary(
@@ -22,7 +25,7 @@ public interface SimulationSnapshotRepository
           s.createdAt, s.checksumSha256, true)
         FROM SimulationSnapshotEntity s
        WHERE s.snapshotId IN :snapshotIds AND s.retiredAt IS NULL
-       ORDER BY s.createdAt DESC
+       ORDER BY s.createdAt DESC, s.snapshotId DESC
       """)
   List<SimulationSnapshotSummary> findRestorable(Collection<String> snapshotIds);
 
@@ -36,7 +39,7 @@ public interface SimulationSnapshotRepository
           s.createdAt, s.checksumSha256, false)
         FROM SimulationSnapshotEntity s
        WHERE s.snapshotId NOT IN :heldIds AND s.retiredAt IS NULL
-       ORDER BY s.createdAt DESC
+       ORDER BY s.createdAt DESC, s.snapshotId DESC
       """)
   List<SimulationSnapshotSummary> findNotRestorable(Collection<String> heldIds, Limit limit);
 

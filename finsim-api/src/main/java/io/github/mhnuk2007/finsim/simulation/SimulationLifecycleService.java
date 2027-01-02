@@ -70,6 +70,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -175,6 +176,9 @@ public class SimulationLifecycleService {
   private final ObjectMapper objectMapper;
   // At most properties.maxSnapshots(). An image leaves with its retirement or with the boot.
   private final Map<String, HeldSnapshot> heldSnapshots = new ConcurrentHashMap<>();
+  // A snapshot is a row and an image. Held while both change, and while both are read, so that
+  // nobody sees one without the other. Taken before a database connection, never after.
+  private final ReentrantLock snapshotLock = new ReentrantLock();
 
   private final List<SimulationSnapshotExtension> extensions;
 
@@ -321,54 +325,60 @@ public class SimulationLifecycleService {
                     extractParticipantState(captured, extension.id(), JsonNode.class)));
           }
 
-          SimulationSnapshotEntity persisted =
-              transactionTemplate.execute(
-                  status -> {
-                    advisoryLock.acquireInTransaction();
-                    List<AccountSnapshotEntry> accountEntries =
-                        snapshotLedgerAccounts(captured.sourceRunId());
-                    List<FaultRuleDto> activeRules = faultService.snapshotActiveRules();
-                    Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
-                    for (Map.Entry<String, DeterministicRandom.State> e :
-                        faultPrngState.prngStates().entrySet()) {
-                      sortedPrngs.put(e.getKey(), new PrngSnapshotEntry(e.getValue()));
-                    }
+          snapshotLock.lock();
+          try {
+            SimulationSnapshotEntity persisted =
+                transactionTemplate.execute(
+                    status -> {
+                      advisoryLock.acquireInTransaction();
+                      List<AccountSnapshotEntry> accountEntries =
+                          snapshotLedgerAccounts(captured.sourceRunId());
+                      List<FaultRuleDto> activeRules = faultService.snapshotActiveRules();
+                      Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
+                      for (Map.Entry<String, DeterministicRandom.State> e :
+                          faultPrngState.prngStates().entrySet()) {
+                        sortedPrngs.put(e.getKey(), new PrngSnapshotEntry(e.getValue()));
+                      }
 
-                    SimulationSnapshotPayload payload =
-                        new SimulationSnapshotPayload(
-                            PAYLOAD_SCHEMA_VERSION,
-                            captured.bootId(),
-                            clockSnapshot.now(),
-                            clockSnapshot.baseline(),
-                            clockSnapshot.nextSequence(),
-                            clockSnapshot.pendingEvents(),
-                            accountEntries,
-                            activeRules,
-                            sortedPrngs,
-                            extensionStates);
-                    String payloadJson = serializePayload(payload);
-                    String checksum = sha256Hex(payloadJson);
+                      SimulationSnapshotPayload payload =
+                          new SimulationSnapshotPayload(
+                              PAYLOAD_SCHEMA_VERSION,
+                              captured.bootId(),
+                              clockSnapshot.now(),
+                              clockSnapshot.baseline(),
+                              clockSnapshot.nextSequence(),
+                              clockSnapshot.pendingEvents(),
+                              accountEntries,
+                              activeRules,
+                              sortedPrngs,
+                              extensionStates);
+                      String payloadJson = serializePayload(payload);
+                      String checksum = sha256Hex(payloadJson);
 
-                    SimulationSnapshotEntity entity =
-                        new SimulationSnapshotEntity(
-                            captured.snapshotId(),
-                            normalizedName,
-                            description,
-                            captured.sourceRunId(),
-                            captured.bootId(),
-                            clockSnapshot.now(),
-                            payloadJson,
-                            checksum,
-                            // As PostgreSQL stores it, so that a later read gives the same time.
-                            captured.createdAt().truncatedTo(ChronoUnit.MICROS));
-                    return snapshotRepository.save(entity);
-                  });
-          if (persisted == null) {
-            throw new IllegalStateException("Snapshot persistence returned null.");
+                      SimulationSnapshotEntity entity =
+                          new SimulationSnapshotEntity(
+                              captured.snapshotId(),
+                              normalizedName,
+                              description,
+                              captured.sourceRunId(),
+                              captured.bootId(),
+                              clockSnapshot.now(),
+                              payloadJson,
+                              checksum,
+                              // As PostgreSQL stores it, so that a later read gives the same time.
+                              captured.createdAt().truncatedTo(ChronoUnit.MICROS));
+                      return snapshotRepository.save(entity);
+                    });
+            if (persisted == null) {
+              throw new IllegalStateException("Snapshot persistence returned null.");
+            }
+            heldSnapshots.put(
+                persisted.getSnapshotId(),
+                new HeldSnapshot(clockSnapshot, persisted.getCreatedAt()));
+            return toSummary(persisted);
+          } finally {
+            snapshotLock.unlock();
           }
-          heldSnapshots.put(
-              persisted.getSnapshotId(), new HeldSnapshot(clockSnapshot, persisted.getCreatedAt()));
-          return toSummary(persisted);
         });
   }
 
@@ -383,14 +393,19 @@ public class SimulationLifecycleService {
    * others, together at most {@link SimulationProperties#maxSnapshots()}.
    */
   public List<SimulationSnapshotSummary> listSnapshots() {
-    Set<String> held = Set.copyOf(heldSnapshots.keySet());
-    List<SimulationSnapshotSummary> snapshots =
-        new ArrayList<>(snapshotRepository.findRestorable(held));
-    int left = properties.maxSnapshots() - snapshots.size();
-    if (left > 0) {
-      snapshots.addAll(snapshotRepository.findNotRestorable(held, Limit.of(left)));
+    snapshotLock.lock();
+    try {
+      Set<String> held = Set.copyOf(heldSnapshots.keySet());
+      List<SimulationSnapshotSummary> snapshots =
+          new ArrayList<>(snapshotRepository.findRestorable(held));
+      int left = properties.maxSnapshots() - snapshots.size();
+      if (left > 0) {
+        snapshots.addAll(snapshotRepository.findNotRestorable(held, Limit.of(left)));
+      }
+      return snapshots;
+    } finally {
+      snapshotLock.unlock();
     }
-    return snapshots;
   }
 
   /**
@@ -400,13 +415,18 @@ public class SimulationLifecycleService {
   public void retireSnapshot(String snapshotId) {
     controlGuard.requireControlEnabled("DELETE /api/v1/simulations/snapshots/{snapshotId}");
     String trimmedId = snapshotId.trim();
-    Integer found =
-        transactionTemplate.execute(
-            status -> snapshotRepository.retire(trimmedId, Instant.now(wallClock)));
-    if (found == null || found == 0) {
-      throw new SnapshotNotFoundException(trimmedId);
+    snapshotLock.lock();
+    try {
+      Integer found =
+          transactionTemplate.execute(
+              status -> snapshotRepository.retire(trimmedId, Instant.now(wallClock)));
+      if (found == null || found == 0) {
+        throw new SnapshotNotFoundException(trimmedId);
+      }
+      heldSnapshots.remove(trimmedId);
+    } finally {
+      snapshotLock.unlock();
     }
-    heldSnapshots.remove(trimmedId);
   }
 
   /**
@@ -420,13 +440,20 @@ public class SimulationLifecycleService {
     }
     String trimmedId = snapshotId.trim();
 
-    // Before the row, which a retirement writes before it releases the image: a restore that finds
-    // the row not retired has its image.
-    HeldSnapshot held = heldSnapshots.get(trimmedId);
-    SimulationSnapshotEntity entity =
-        snapshotRepository
-            .findById(trimmedId)
-            .orElseThrow(() -> new SnapshotNotFoundException(trimmedId));
+    // Only the lookup waits for a capture or a retirement. With its image in hand, a restore
+    // finishes whatever happens to the snapshot.
+    HeldSnapshot held;
+    SimulationSnapshotEntity entity;
+    snapshotLock.lock();
+    try {
+      held = heldSnapshots.get(trimmedId);
+      entity =
+          snapshotRepository
+              .findById(trimmedId)
+              .orElseThrow(() -> new SnapshotNotFoundException(trimmedId));
+    } finally {
+      snapshotLock.unlock();
+    }
     if (entity.getRetiredAt() != null) {
       throw new SnapshotRetiredException(trimmedId, entity.getRetiredAt());
     }
@@ -641,6 +668,9 @@ public class SimulationLifecycleService {
 
   public SimulationStatusResponse status() {
     SimulationCoordinator.Status status = coordinator.status();
+    // One copy for the number and the oldest. Without the lock: the status must not wait for the
+    // database.
+    List<HeldSnapshot> held = List.copyOf(heldSnapshots.values());
     return new SimulationStatusResponse(
         status.activeRunId(),
         status.lifecycleState(),
@@ -650,9 +680,9 @@ public class SimulationLifecycleService {
         status.draining(),
         controlGuard.isControlEnabled(),
         new SnapshotRetention(
-            heldSnapshots.size(),
+            held.size(),
             properties.maxSnapshots(),
-            heldSnapshots.values().stream()
+            held.stream()
                 .map(HeldSnapshot::createdAt)
                 .min(Comparator.naturalOrder())
                 .orElse(null)));
