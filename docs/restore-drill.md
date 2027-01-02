@@ -61,9 +61,15 @@ Three kinds of open payment need different handling. `stageHistory` tells them a
 
 | | What is known | What `resolve` does | What to do |
 |---|---|---|---|
-| **Lost acknowledgement**: a timeout, or no answer | Nothing: the leg may have been applied | Asks the participant. A missing leg is sent again, with the same key, only when nothing shows that the store was replaced. Otherwise the payment stays `UNKNOWN` with `needsManualReview` | `resolve`, if the participant has its original records. If it was replaced, look the payment up in those records |
+| **Lost acknowledgement**: a timeout, or no answer | Nothing: the leg may have been applied | Asks the participant, and its record of the leg decides. What a missing leg leads to depends on the leg, as listed below | `resolve`, if the participant has its original records. If it was replaced, look the payment up in those records |
 | **Definitive rejection**: the participant refused the leg | The leg was not applied | After a refused credit of a transfer, reverses the debit. A refused compensation of a withdrawal (`COMPENSATING_CREDIT_REJECTED`) is never sent again, and the withdrawal keeps `needsManualReview` | For a refused compensation, clear the missing cash with the bank. Only a completed credit in the bank's own record settles the withdrawal in FinSim |
 | **Idempotency conflict**: `409 IDEMPOTENCY_CONFLICT` | The participant has seen the key with another request. Whether it applied that one is open | Reverses and compensates nothing because of it. Asks again, and the participant's record of the leg decides. Until then the payment keeps `needsManualReview`, also after a later timeout. A bank without `STATUS_QUERY` is not sent a compensation again | Look the key up in the participant's records. Do not send the payment again under a new key |
+
+When the participant reports a leg as missing, `resolve` first checks the [store ID rules](adr/0001-resolving-unknown-transfers.md#replaced-stores). Where they do not establish that the participant still has its original records, the payment stays `UNKNOWN` with `needsManualReview`, and nothing is sent. Where they do, the leg counts as never received:
+
+- **Source debit:** it is not sent again. The payment ends `REJECTED`, since no money moved.
+- **ATM dispense:** it is never sent again, because cash could come out after the customer has left. The full amount is credited back to the account.
+- **Credit, reversal or compensation:** it may be sent again with its original key. A compensation that the bank has refused is not.
 
 The rules are in ADR 0001 ([replaced stores](adr/0001-resolving-unknown-transfers.md#replaced-stores), [conflicts](adr/0001-resolving-unknown-transfers.md#idempotency-conflicts)) and [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md#7-replaced-stores). A payment from before `V22` has no saved store ID, so a missing leg needs a manual review after every restore.
 
@@ -90,7 +96,7 @@ Use two disposable hosts and synthetic data, never the production host.
 
 1. Start the stack on the first host with `FINSIM_SIMULATION_CONTROL_ENABLED=true` and `FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=true`. Send a payment, reset the simulation, send another one, and take a snapshot. A snapshot is refused while a transfer is `UNKNOWN`.
 2. Leave payments open: lose the reply to a credit with a `TIMEOUT` rule of the behavior `RESPONSE_LOST_AFTER_PROCESSING`. Let the ATM pay out a part of a withdrawal, and lose its reply (stage `ATM_DISPENSE`) or the one of the bank (stage `COMPENSATE_UNFULFILLED`). Authorize an amount and capture a part of it.
-3. Save the answers of `GET /api/v1/transfers/{transactionId}` and `/trace`, and those about the withdrawals and the authorization. Run `scripts/restore-drill.sh backup` while more payments go on.
-4. Copy the directory to the second host. Check that `scripts/restore-drill.sh restore` refuses a copy with one changed byte, then restore the directory itself.
+3. Save the answers of `GET /api/v1/transfers/{transactionId}` and `/trace`, and those about the withdrawals and the authorization. Run `scripts/restore-drill.sh backup ./backup` while more payments go on.
+4. Copy `backup` into the checkout on the second host, and make a second copy there, `backup-damaged`, with one changed byte in its dump. Check that `scripts/restore-drill.sh restore ./backup-damaged` refuses it, then run `scripts/restore-drill.sh restore ./backup`.
 5. Compare the same answers, and restore the snapshot (expect `422`). Resolve each open payment twice. Check its state, the balances of the banks and the journal totals of the old run. Capture and void the authorization, and send an old payment with its run in `FinSim-Simulation-Run` (expect `409`).
 6. Replace the record on this page: date, version, hosts, times, age of the backup and what differed.
