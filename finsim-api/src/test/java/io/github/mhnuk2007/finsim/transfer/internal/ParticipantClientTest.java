@@ -11,11 +11,15 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.mhnuk2007.finsim.core.Emitter;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallOutcome;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallStatus;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispenseRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.CallStatus;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -54,6 +58,23 @@ class ParticipantClientTest {
     restClientBuilder = RestClient.builder();
     mockServer = MockRestServiceServer.bindTo(restClientBuilder).build();
     client = new ParticipantClient(restClientBuilder.build());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "120, USD, 120.00",
+    "120.0, USD, 120.00",
+    "120.00000000, USD, 120.00",
+    "0.12345678, USD, 0.12345678",
+    "120.00, JPY, 120",
+    "1E+2, JPY, 100",
+    "1.5, KWD, 1.500",
+    "7.00000000, ABC, 7.00",
+    "0.00000000, USD, 0.00"
+  })
+  void anAmountIsAlwaysWrittenTheSameWay(String amount, String currency, String text) {
+    assertThat(MoneyPayload.of(new BigDecimal(amount), currency))
+        .isEqualTo(new MoneyPayload(text, currency));
   }
 
   private static LegRequestPayload leg(String transactionId) {
@@ -125,6 +146,34 @@ class ParticipantClientTest {
 
     assertThat(outcome.status()).isEqualTo(CallStatus.REJECTED);
     assertThat(outcome.reasonCode()).isEqualTo("AC01");
+    mockServer.verify();
+  }
+
+  @Test
+  void aConflictDoesNotTellWhetherTheRequestWasApplied() {
+    for (String path : List.of("payments", "atm/dispenses")) {
+      mockServer
+          .expect(requestTo("http://localhost:9001/finsim/v1/" + path))
+          .andRespond(
+              withStatus(HttpStatus.CONFLICT)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .body("{\"code\": \"IDEMPOTENCY_CONFLICT\", \"message\": \"Other request\"}"));
+    }
+
+    PaymentCallOutcome leg =
+        client.applyLeg("http://localhost:9001", "idemp-key-409", leg("tx-409"));
+    AtmCallOutcome dispense =
+        client.dispenseCash(
+            "http://localhost:9001",
+            "idemp-key-409",
+            new AtmDispenseRequestPayload(
+                "tx-409", "atm-1", new MoneyPayload("10.00", "USD"), "REF-409", "SYNTHETIC"));
+
+    assertThat(leg.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(leg.needsReview()).isTrue();
+    assertThat(leg.errorMessage()).contains("Other request");
+    assertThat(dispense.status()).isEqualTo(AtmCallStatus.TIMED_OUT);
+    assertThat(dispense.needsReview()).isTrue();
     mockServer.verify();
   }
 

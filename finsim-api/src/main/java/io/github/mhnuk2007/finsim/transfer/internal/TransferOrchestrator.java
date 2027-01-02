@@ -314,7 +314,7 @@ public class TransferOrchestrator {
             transactionId,
             "DEBIT",
             from.accountReference(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             null,
             "SYNTHETIC");
@@ -342,7 +342,7 @@ public class TransferOrchestrator {
         transfer.markUnknown(
             "debit_source",
             PendingAction.NONE,
-            false,
+            debitOutcome.needsReview(),
             debitOutcome.errorMessage(),
             clock.instant());
         persistTransfer(
@@ -368,7 +368,7 @@ public class TransferOrchestrator {
             transactionId,
             "CREDIT",
             to.accountReference(),
-            new MoneyPayload(money.amount().toPlainString(), money.currency()),
+            MoneyPayload.of(money.amount(), money.currency()),
             request.reference(),
             null,
             "SYNTHETIC");
@@ -408,7 +408,7 @@ public class TransferOrchestrator {
         transfer.markUnknown(
             "credit_destination",
             PendingAction.RETRY_CREDIT,
-            false,
+            creditOutcome.needsReview(),
             creditOutcome.errorMessage(),
             clock.instant());
         persistTransfer(
@@ -675,8 +675,7 @@ public class TransferOrchestrator {
               transfer.getId(),
               "CREDIT",
               transfer.getTo().accountReference(),
-              new MoneyPayload(
-                  transfer.getMoney().amount().toPlainString(), transfer.getMoney().currency()),
+              MoneyPayload.of(transfer.getMoney().amount(), transfer.getMoney().currency()),
               transfer.getReference(),
               null,
               "SYNTHETIC");
@@ -699,7 +698,12 @@ public class TransferOrchestrator {
           return transfer;
         }
         case TIMED_OUT -> {
-          transfer.updateResolutionStatus(PendingAction.RETRY_CREDIT, false, clock.instant());
+          transfer.updateResolutionStatus(
+              PendingAction.RETRY_CREDIT,
+              creditOutcome.needsReview()
+                  || ParticipantClient.hadConflict(
+                      transfer, "credit_destination", "resolve_credit"),
+              clock.instant());
           transfer.recordStage(
               "resolve_credit",
               StageOutcome.UNKNOWN,
@@ -835,6 +839,19 @@ public class TransferOrchestrator {
       return transfer;
     }
 
+    if (ParticipantClient.IDEMPOTENCY_CONFLICT.equals(destReason)) {
+      // Earlier versions took a conflict for a rejection. Nothing was paid back yet, so the
+      // destination decides again.
+      transfer.updateResolutionStatus(PendingAction.RETRY_CREDIT, true, clock.instant());
+      transfer.recordStage(
+          "query_reversal",
+          StageOutcome.UNKNOWN,
+          "An idempotency conflict does not justify the reversal; asking the destination again",
+          clock.instant());
+      persistTransfer(transfer);
+      return resolveTracked(transfer);
+    }
+
     return executeReversal(transfer, fromInst, destReason);
   }
 
@@ -851,8 +868,7 @@ public class TransferOrchestrator {
             revTxId,
             "CREDIT",
             transfer.getFrom().accountReference(),
-            new MoneyPayload(
-                transfer.getMoney().amount().toPlainString(), transfer.getMoney().currency()),
+            MoneyPayload.of(transfer.getMoney().amount(), transfer.getMoney().currency()),
             "Reversal of " + transfer.getId(),
             transfer.getId(),
             "SYNTHETIC");
@@ -881,8 +897,11 @@ public class TransferOrchestrator {
       }
       case TIMED_OUT -> {
         // Reversal call timed out: stays UNKNOWN with pendingAction: REVERSE_DEBIT,
-        // needsManualReview: false
-        transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, false, clock.instant());
+        // needsManualReview: false, or true after an idempotency conflict, this one or an earlier
+        transfer.updateResolutionStatus(
+            PendingAction.REVERSE_DEBIT,
+            revOutcome.needsReview() || ParticipantClient.hadConflict(transfer, "resolve_reversal"),
+            clock.instant());
         transfer.recordStage(
             "resolve_reversal",
             StageOutcome.UNKNOWN,

@@ -1,19 +1,23 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
 import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
+import io.github.mhnuk2007.finsim.core.Transfer;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -122,6 +126,8 @@ public class ParticipantClient {
     this.internalHosts = IpAddressSupport.normalizeHosts(internalHosts);
   }
 
+  static final String IDEMPOTENCY_CONFLICT = ApiErrorCode.IDEMPOTENCY_CONFLICT.code();
+
   public enum CallStatus {
     COMPLETED,
     REJECTED,
@@ -171,6 +177,17 @@ public class ParticipantClient {
     public static PaymentCallOutcome timedOut(String message) {
       return new PaymentCallOutcome(CallStatus.TIMED_OUT, null, null, message);
     }
+
+    /** The participant knows the key with another request, and may have applied that one. */
+    public static PaymentCallOutcome conflict(String message) {
+      return new PaymentCallOutcome(
+          CallStatus.TIMED_OUT, IDEMPOTENCY_CONFLICT, null, conflictDetails(message));
+    }
+
+    /** Whether the outcome is open because of a conflict, which repeating the call won't end. */
+    boolean needsReview() {
+      return status == CallStatus.TIMED_OUT && IDEMPOTENCY_CONFLICT.equals(reasonCode);
+    }
   }
 
   public record LegRequestPayload(
@@ -182,7 +199,25 @@ public class ParticipantClient {
       @JsonInclude(JsonInclude.Include.NON_NULL) String reversalOf,
       String provenance) {}
 
-  public record MoneyPayload(String amount, String currency) {}
+  public record MoneyPayload(String amount, String currency) {
+
+    /**
+     * An amount has the same text before and after it was saved, which adds zeros. Otherwise a
+     * participant that gets a payment again refuses the key, since the request has changed.
+     */
+    static MoneyPayload of(BigDecimal amount, String currency) {
+      int scale = Math.max(amount.stripTrailingZeros().scale(), minorUnits(currency));
+      return new MoneyPayload(amount.setScale(scale).toPlainString(), currency);
+    }
+
+    private static int minorUnits(String currency) {
+      try {
+        return Currency.getInstance(currency).getDefaultFractionDigits();
+      } catch (IllegalArgumentException ex) {
+        return 2; // A transfer may name a currency that ISO 4217 does not have.
+      }
+    }
+  }
 
   public record LegResponsePayload(
       String transactionId,
@@ -273,6 +308,35 @@ public class ParticipantClient {
     public static AtmCallOutcome timedOut(String message) {
       return new AtmCallOutcome(AtmCallStatus.TIMED_OUT, null, null, message);
     }
+
+    /** See {@link PaymentCallOutcome#conflict}. */
+    public static AtmCallOutcome conflict(String message) {
+      return new AtmCallOutcome(
+          AtmCallStatus.TIMED_OUT, null, IDEMPOTENCY_CONFLICT, conflictDetails(message));
+    }
+
+    boolean needsReview() {
+      return status == AtmCallStatus.TIMED_OUT && IDEMPOTENCY_CONFLICT.equals(reasonCode);
+    }
+  }
+
+  private static String conflictDetails(String message) {
+    return IDEMPOTENCY_CONFLICT
+        + ": the participant knows this Idempotency-Key with another request, which does not tell whether it was applied: "
+        + message;
+  }
+
+  /**
+   * Whether one of these stages has ended in an idempotency conflict before. The stage history
+   * keeps the code, also that of a conflict which an earlier version took for a rejection.
+   */
+  static boolean hadConflict(Transfer transfer, String... stages) {
+    return transfer.getStageHistory().stream()
+        .anyMatch(
+            entry ->
+                List.of(stages).contains(entry.stage())
+                    && entry.details() != null
+                    && entry.details().contains(IDEMPOTENCY_CONFLICT));
   }
 
   /**
@@ -325,8 +389,11 @@ public class ParticipantClient {
           return PaymentCallOutcome.timedOut(
               "Invalid participant error body for HTTP " + statusCode);
         }
-        return PaymentCallOutcome.rejected(error.code(), error.message())
-            .from(ex.getResponseHeaders());
+        PaymentCallOutcome outcome =
+            statusCode == 409 && IDEMPOTENCY_CONFLICT.equals(error.code())
+                ? PaymentCallOutcome.conflict(error.message())
+                : PaymentCallOutcome.rejected(error.code(), error.message());
+        return outcome.from(ex.getResponseHeaders());
       }
       // Includes rejected 3xx redirects: an uncertain outcome, never a confirmed one.
       return PaymentCallOutcome.timedOut(
@@ -543,7 +610,9 @@ public class ParticipantClient {
           ParticipantErrorPayload error = ex.getResponseBodyAs(ParticipantErrorPayload.class);
           String code = error != null && error.code() != null ? error.code() : "ATM_HARDWARE_FAULT";
           String message = error != null ? error.message() : ex.getMessage();
-          return AtmCallOutcome.rejected(code, message);
+          return statusCode == 409 && IDEMPOTENCY_CONFLICT.equals(code)
+              ? AtmCallOutcome.conflict(message)
+              : AtmCallOutcome.rejected(code, message);
         } catch (Exception ignored) {
           return AtmCallOutcome.rejected("ATM_HARDWARE_FAULT", ex.getResponseBodyAsString());
         }
