@@ -10,10 +10,18 @@ import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SnapshotRetention;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SnapshotRetiredException;
 import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.internal.SimulationAdvisoryLock;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,7 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** Issue #328: a snapshot is retired between the commit of its row and the end of its capture. */
+/** Issue #328: what others see of a snapshot while it is captured, retired and replaced. */
 @SpringBootTest(properties = "finsim.simulation.max-snapshots=1")
 @Import(TestcontainersConfiguration.class)
 class SnapshotPublicationRaceIntegrationTests {
@@ -32,6 +40,11 @@ class SnapshotPublicationRaceIntegrationTests {
   @Autowired SimulationLifecycleService lifecycle;
   @Autowired JdbcTemplate jdbc;
   @MockitoSpyBean SimulationAdvisoryLock advisoryLock;
+
+  @BeforeEach
+  void retireEverySnapshot() {
+    lifecycle.listSnapshots().forEach(held -> lifecycle.retireSnapshot(held.snapshotId()));
+  }
 
   @Test
   @DisplayName("Issue #328: a snapshot retired before its capture ends leaves no image behind")
@@ -84,6 +97,46 @@ class SnapshotPublicationRaceIntegrationTests {
     assertThatThrownBy(() -> lifecycle.restoreSnapshot(id))
         .isInstanceOf(SnapshotRetiredException.class);
     assertThat(lifecycle.captureSnapshot("second", null).restorable()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Issue #328: the status never counts a snapshot together with its replacement")
+  void theStatusIsOnePublishedStateWhileSnapshotsAreReplaced() throws Exception {
+    // More readers than processors, so that some are stopped in the middle of a read.
+    int readers = 8 * Runtime.getRuntime().availableProcessors();
+    ExecutorService pool = Executors.newFixedThreadPool(readers);
+    AtomicBoolean done = new AtomicBoolean();
+    Set<SnapshotRetention> published = new HashSet<>();
+    published.add(new SnapshotRetention(0, 1, null));
+    List<Future<Set<SnapshotRetention>>> polls = new ArrayList<>();
+    try {
+      for (int i = 0; i < readers; i++) {
+        polls.add(
+            pool.submit(
+                () -> {
+                  Set<SnapshotRetention> seen = new HashSet<>();
+                  while (!done.get()) {
+                    seen.add(lifecycle.status().snapshots());
+                  }
+                  return seen;
+                }));
+      }
+      for (int cycle = 0; cycle < 100; cycle++) {
+        SimulationSnapshotSummary held = lifecycle.captureSnapshot("cycle-" + cycle, null);
+        SnapshotRetention one = new SnapshotRetention(1, 1, held.createdAt());
+        published.add(one);
+        assertThat(lifecycle.status().snapshots()).isEqualTo(one);
+        lifecycle.retireSnapshot(held.snapshotId());
+        assertThat(lifecycle.status().snapshots()).isEqualTo(new SnapshotRetention(0, 1, null));
+      }
+      done.set(true);
+      for (Future<Set<SnapshotRetention>> poll : polls) {
+        assertThat(poll.get(30, TimeUnit.SECONDS)).isNotEmpty().isSubsetOf(published);
+      }
+    } finally {
+      done.set(true);
+      pool.shutdownNow();
+    }
   }
 
   /** Starts the task and returns once it has ended, or waits for something without a time limit. */
