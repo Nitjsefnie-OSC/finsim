@@ -23,7 +23,7 @@ These times are no measurement of your deployment. An Ampere or Micro instance b
 
 ## What each open payment did
 
-The API began a new run. `bank-a`, `bank-b` and `atm-01` were new and had none of their old records. `bank-r` stands for a bank whose store came back: a stub that sends the same [store ID](contract-v1.md#store-id) on both hosts. Every open payment of the old run was resolved twice.
+The API began a new run. `bank-a`, `bank-b` and `atm-01` were new and had none of their old records. `bank-r` stands for a bank whose store came back: a stub that sends the same [store ID](contract-v1.md#store-id) on both hosts, but starts without records. Every open payment of the old run was resolved twice.
 
 | Left open on the old host | After the restore |
 |---|---|
@@ -61,15 +61,15 @@ Three kinds of open payment need different handling. `stageHistory` tells them a
 
 | | What is known | What `resolve` does | What to do |
 |---|---|---|---|
-| **Lost acknowledgement**: a timeout, or no answer | Nothing: the leg may have been applied | Asks the participant, and its record of the leg decides. What a missing leg leads to depends on the leg, as listed below | `resolve`, if the participant has its original records. If it was replaced, look the payment up in those records |
+| **Lost acknowledgement**: a timeout, or no answer | Nothing: the leg may have been applied | Asks the participant, and its record of the leg decides. What a missing leg leads to depends on the leg, as listed below. A bank without `STATUS_QUERY` is not asked about a compensation: it gets it again with the original key, if its store ID still fits | `resolve`, if the participant has its original records. If it was replaced, look the payment up in those records |
 | **Definitive rejection**: the participant refused the leg | The leg was not applied | After a refused credit of a transfer, reverses the debit. A refused compensation of a withdrawal (`COMPENSATING_CREDIT_REJECTED`) is never sent again, and the withdrawal keeps `needsManualReview` | For a refused compensation, clear the missing cash with the bank. Only a completed credit in the bank's own record settles the withdrawal in FinSim |
 | **Idempotency conflict**: `409 IDEMPOTENCY_CONFLICT` | The participant has seen the key with another request. Whether it applied that one is open | Reverses and compensates nothing because of it. Asks again, and the participant's record of the leg decides. Until then the payment keeps `needsManualReview`, also after a later timeout. A bank without `STATUS_QUERY` is not sent a compensation again | Look the key up in the participant's records. Do not send the payment again under a new key |
 
 When the participant reports a leg as missing, `resolve` first checks the [store ID rules](adr/0001-resolving-unknown-transfers.md#replaced-stores). Where they do not establish that the participant still has its original records, the payment stays `UNKNOWN` with `needsManualReview`, and nothing is sent. Where they do, the leg counts as never received:
 
 - **Source debit:** it is not sent again. The payment ends `REJECTED`, since no money moved.
-- **ATM dispense:** it is never sent again, because cash could come out after the customer has left. The full amount is credited back to the account.
-- **Credit, reversal or compensation:** it may be sent again with its original key. A compensation that the bank has refused is not.
+- **ATM dispense:** it is never sent again, because cash could come out after the customer has left. FinSim initiates full compensation, subject to the issuing bank's recovery safeguards. If compensation cannot be confirmed, the withdrawal remains `UNKNOWN`.
+- **Credit, reversal or compensation:** it may be sent again with its original key. A compensation that the bank has refused is not, nor one that ended in an idempotency conflict at a bank without `STATUS_QUERY`.
 
 The rules are in ADR 0001 ([replaced stores](adr/0001-resolving-unknown-transfers.md#replaced-stores), [conflicts](adr/0001-resolving-unknown-transfers.md#idempotency-conflicts)) and [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md#7-replaced-stores). A payment from before `V22` has no saved store ID, so a missing leg needs a manual review after every restore.
 
