@@ -1,0 +1,97 @@
+# Live heap of the Java sample bank with a full ledger.
+name: OSC bank heap
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'Commit SHA to measure'
+        required: true
+        type: string
+      entries:
+        description: 'Stored keys to measure'
+        default: '20000'
+        type: string
+permissions:
+  contents: read
+jobs:
+  heap:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [typical, pairs-max, rejected-max]
+        heap: [512m, 128m]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.target_ref }}
+    - run: echo "checked-out SHA $(git rev-parse HEAD)"; lscpu | grep 'Model name'
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - uses: gradle/actions/setup-gradle@v6
+    - run: ./gradlew :sample-bank-java:bootJar
+    - name: Measure
+      env:
+        MODE: ${{ matrix.mode }}
+        HEAP: ${{ matrix.heap }}
+        ENTRIES: ${{ inputs.entries }}
+      run: |
+        cat > "$RUNNER_TEMP/fill.py" <<'PY'
+        import http.client, json, os, subprocess, sys, time
+        mode, entries, pid = os.environ["MODE"], int(os.environ["ENTRIES"]), sys.argv[1]
+        conn = http.client.HTTPConnection("127.0.0.1", 9001, timeout=30)
+        def call(method, path, body=None, headers={}):
+            conn.request(method, path, body, headers)
+            r = conn.getresponse()
+            return r.status, r.read()
+        def fill(text, size, wide="\u6f22"):
+            return (text + wide * size)[:size]
+        def post(key, tx, direction, account, amount, reference, reversal=None):
+            body = dict(transactionId=tx, direction=direction, accountReference=account,
+                        money=dict(amount=amount, currency="USD"), reference=reference,
+                        reversalOf=reversal, provenance="SYNTHETIC")
+            data = json.dumps(body, ensure_ascii=False).encode()
+            return call("POST", "/finsim/v1/payments", data,
+                        {"Content-Type": "application/json", "Idempotency-Key": key.encode("latin-1")})
+        def pair(i):
+            if mode == "typical":
+                tx = "tx-%016x" % i
+                a = post(tx + "-debit", tx, "DEBIT", "ACC-1", "100.00", "DEMO-001")
+                b = post(tx + "-rev", tx + "-rev", "CREDIT", "ACC-1", "100.00", "Reversal of " + tx, tx)
+            elif mode == "pairs-max":
+                tx, rev = fill("d%d" % i, 128), fill("r%d" % i, 128)
+                a = post(fill("kd%d" % i, 128, "\xe9"), tx, "DEBIT", "ACC-1", "00000000000100.00000000", fill("R", 140))
+                b = post(fill("kr%d" % i, 128, "\xe9"), rev, "CREDIT", "ACC-1", "00000000000100.00000000", fill("R", 140), tx)
+            else:
+                a, b = (post(fill("k%s%d" % (s, i), 128, "\xe9"), fill("t%s%d" % (s, i), 128), "CREDIT",
+                             fill("A%d" % i, 64), "99999999999999.99999999", fill("R", 140), fill("d%s%d" % (s, i), 128))
+                        for s in "ab")
+            want = (422, 422) if mode == "rejected-max" else (201, 201)
+            assert (a[0], b[0]) == want, (i, a, b)
+        def live():
+            out = subprocess.run(["jmap", "-histo:live", pid], capture_output=True, text=True, check=True).stdout
+            return int(out.strip().splitlines()[-1].split()[2])
+        for i in range(50):
+            pair(i)
+        live()
+        base, done = live(), 100
+        print(f"RESULT {mode} {os.environ['HEAP']} base with 100 keys: {base} bytes", flush=True)
+        for target in (entries // 2, entries):
+            start = time.time()
+            n = target - done
+            for i in range(done // 2, target // 2):
+                pair(i)
+            took = time.time() - start
+            done = target
+            used = live()
+            print(f"RESULT {mode} {os.environ['HEAP']} {done} keys: live {used} bytes, {(used - base) / (done - 100):.0f} bytes per key, {took / n * 1000:.2f} ms per request", flush=True)
+        print("RESULT", mode, call("GET", "/sample/ledger"), flush=True)
+        print("RESULT", mode, post("key-one-more", "one-more", "CREDIT", "ACC-1", "1.00", "R"), call("GET", "/sample/ledger"), flush=True)
+        PY
+        jar=$(find samples/bank-java/build/libs -name '*.jar' ! -name '*-plain.jar')
+        java -Xmx$HEAP -jar "$jar" > bank.log 2>&1 &
+        pid=$!
+        for i in $(seq 60); do curl -fsS http://127.0.0.1:9001/finsim/v1/institution/health > /dev/null 2>&1 && break; sleep 1; done
+        python3 "$RUNNER_TEMP/fill.py" $pid || { tail -50 bank.log; exit 1; }
